@@ -47,8 +47,24 @@ CREATE TABLE IF NOT EXISTS users (
     name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
     phone TEXT NOT NULL DEFAULT '',
+    email_verified BOOLEAN NOT NULL DEFAULT 0,
+    phone_verified BOOLEAN NOT NULL DEFAULT 0,
     password_hash TEXT NOT NULL,
     home_station_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS otp_challenges (
+    id TEXT PRIMARY KEY,
+    purpose TEXT NOT NULL,
+    email TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    email_code_hash TEXT NOT NULL,
+    phone_code_hash TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL,
+    verified_at TEXT NOT NULL DEFAULT '',
+    consumed_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 

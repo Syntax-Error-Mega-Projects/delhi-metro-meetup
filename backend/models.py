@@ -181,12 +181,51 @@ class ProgressivePlan(BaseModel):
 # =============================================================================
 
 
+class OtpRequestPayload(BaseModel):
+    purpose: str = "register"  # "register" | "reset_password"
+    email: str
+    phone: str
+
+
+class OtpRequestResponse(BaseModel):
+    challenge_id: str
+    expires_in_seconds: int
+    delivery_mode: str  # "live" | "preview"
+    delivery_note: str
+    masked_email: str
+    masked_phone: str
+    preview_email_otp: Optional[str] = None
+    preview_phone_otp: Optional[str] = None
+
+
+class OtpVerifyPayload(BaseModel):
+    challenge_id: str
+    email_otp: str
+    phone_otp: str
+
+
+class OtpVerifyResponse(BaseModel):
+    verification_token: str
+    purpose: str
+    email: str
+    phone: str
+    verified: bool = True
+
+
 class RegisterRequest(BaseModel):
     name: str
     email: str
+    phone: str
     password: str
-    phone: str = ""
     home_station_id: str = ""
+    verification_token: str
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    phone: str
+    new_password: str
+    verification_token: str
 
 
 class LoginRequest(BaseModel):
@@ -200,6 +239,8 @@ class UserProfile(BaseModel):
     email: str
     phone: str = ""
     home_station_id: str = ""
+    email_verified: bool = False
+    phone_verified: bool = False
     created_at: str
 
 

@@ -180,6 +180,8 @@ export interface UserProfile {
   email: string;
   phone: string;
   home_station_id: string;
+  email_verified?: boolean;
+  phone_verified?: boolean;
   created_at: string;
 }
 
@@ -189,12 +191,51 @@ export interface AuthResponse {
   user: UserProfile;
 }
 
+export interface OtpRequestPayload {
+  purpose: 'register' | 'reset_password';
+  email: string;
+  phone: string;
+}
+
+export interface OtpRequestResponse {
+  challenge_id: string;
+  expires_in_seconds: number;
+  delivery_mode: 'live' | 'preview';
+  delivery_note: string;
+  masked_email: string;
+  masked_phone: string;
+  preview_email_otp?: string | null;
+  preview_phone_otp?: string | null;
+}
+
+export interface OtpVerifyPayload {
+  challenge_id: string;
+  email_otp: string;
+  phone_otp: string;
+}
+
+export interface OtpVerifyResponse {
+  verification_token: string;
+  purpose: string;
+  email: string;
+  phone: string;
+  verified: boolean;
+}
+
 export interface RegisterRequest {
   name: string;
   email: string;
+  phone: string;
   password: string;
-  phone?: string;
   home_station_id?: string;
+  verification_token: string;
+}
+
+export interface ResetPasswordRequest {
+  email: string;
+  phone: string;
+  new_password: string;
+  verification_token: string;
 }
 
 export interface LoginRequest {

@@ -52,8 +52,24 @@ def ensure_user_tables() -> None:
                 name TEXT NOT NULL,
                 email TEXT NOT NULL UNIQUE,
                 phone TEXT NOT NULL DEFAULT '',
+                email_verified BOOLEAN NOT NULL DEFAULT 0,
+                phone_verified BOOLEAN NOT NULL DEFAULT 0,
                 password_hash TEXT NOT NULL,
                 home_station_id TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS otp_challenges (
+                id TEXT PRIMARY KEY,
+                purpose TEXT NOT NULL,
+                email TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                email_code_hash TEXT NOT NULL,
+                phone_code_hash TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                expires_at INTEGER NOT NULL,
+                verified_at TEXT NOT NULL DEFAULT '',
+                consumed_at TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -85,6 +101,12 @@ def ensure_user_tables() -> None:
             CREATE INDEX IF NOT EXISTS idx_search_history_user ON search_history(user_id, created_at DESC);
             """
         )
+        # Upgrade legacy users table cleanly if email_verified/phone_verified columns are absent
+        existing_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "email_verified" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT 0")
+        if "phone_verified" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN phone_verified BOOLEAN NOT NULL DEFAULT 0")
         conn.commit()
 
 
@@ -238,12 +260,15 @@ def get_all_presets() -> List[Preset]:
 
 
 def _row_to_user(row: sqlite3.Row) -> UserProfile:
+    keys = row.keys()
     return UserProfile(
         id=int(row["id"]),
         name=row["name"],
         email=row["email"],
         phone=row["phone"] or "",
         home_station_id=row["home_station_id"] or "",
+        email_verified=bool(row["email_verified"]) if "email_verified" in keys else False,
+        phone_verified=bool(row["phone_verified"]) if "phone_verified" in keys else False,
         created_at=row["created_at"],
     )
 
@@ -256,6 +281,16 @@ def get_user_by_email(email: str) -> Optional[dict]:
         return dict(row) if row else None
 
 
+def get_user_by_phone(phone: str) -> Optional[dict]:
+    ensure_user_tables()
+    norm = phone.strip()
+    if not norm:
+        return None
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM users WHERE phone = ?", (norm,)).fetchone()
+        return dict(row) if row else None
+
+
 def get_user_by_id(user_id: int) -> Optional[dict]:
     ensure_user_tables()
     with get_connection() as conn:
@@ -263,8 +298,75 @@ def get_user_by_id(user_id: int) -> Optional[dict]:
         return dict(row) if row else None
 
 
+def create_otp_challenge(
+    challenge_id: str,
+    purpose: str,
+    email: str,
+    phone: str,
+    email_code_hash: str,
+    phone_code_hash: str,
+    expires_at: int,
+) -> None:
+    ensure_user_tables()
+    now_iso = _utc_now_iso()
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO otp_challenges (
+                id, purpose, email, phone, email_code_hash, phone_code_hash,
+                attempts, expires_at, verified_at, consumed_at, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, '', '', ?)
+            """,
+            (challenge_id, purpose, email.strip().lower(), phone.strip(), email_code_hash, phone_code_hash, expires_at, now_iso),
+        )
+        conn.commit()
+
+
+def get_otp_challenge(challenge_id: str) -> Optional[dict]:
+    ensure_user_tables()
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM otp_challenges WHERE id = ?", (challenge_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def increment_otp_attempts(challenge_id: str) -> int:
+    ensure_user_tables()
+    with get_connection() as conn:
+        conn.execute("UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?", (challenge_id,))
+        conn.commit()
+        row = conn.execute("SELECT attempts FROM otp_challenges WHERE id = ?", (challenge_id,)).fetchone()
+        return int(row["attempts"]) if row else 0
+
+
+def mark_otp_challenge_verified(challenge_id: str) -> None:
+    ensure_user_tables()
+    now_iso = _utc_now_iso()
+    with get_connection() as conn:
+        conn.execute("UPDATE otp_challenges SET verified_at = ? WHERE id = ?", (now_iso, challenge_id))
+        conn.commit()
+
+
+def consume_otp_challenge(challenge_id: str) -> bool:
+    ensure_user_tables()
+    now_iso = _utc_now_iso()
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE otp_challenges SET consumed_at = ? WHERE id = ? AND verified_at != '' AND consumed_at = ''",
+            (now_iso, challenge_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
 def create_user(
-    name: str, email: str, password_hash: str, phone: str = "", home_station_id: str = ""
+    name: str,
+    email: str,
+    password_hash: str,
+    phone: str = "",
+    home_station_id: str = "",
+    email_verified: bool = False,
+    phone_verified: bool = False,
 ) -> UserProfile:
     ensure_user_tables()
     now_iso = _utc_now_iso()
@@ -272,10 +374,22 @@ def create_user(
     with get_connection() as conn:
         cur = conn.execute(
             """
-            INSERT INTO users (name, email, phone, password_hash, home_station_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO users (
+                name, email, phone, email_verified, phone_verified,
+                password_hash, home_station_id, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (name.strip(), norm_email, phone.strip(), password_hash, home_station_id.strip(), now_iso),
+            (
+                name.strip(),
+                norm_email,
+                phone.strip(),
+                1 if email_verified else 0,
+                1 if phone_verified else 0,
+                password_hash,
+                home_station_id.strip(),
+                now_iso,
+            ),
         )
         conn.commit()
         user_id = cur.lastrowid

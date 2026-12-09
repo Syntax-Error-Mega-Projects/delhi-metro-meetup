@@ -1,6 +1,8 @@
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 import re
+import secrets
+import time
 from typing import List
 
 from models import (
@@ -11,10 +13,15 @@ from models import (
     LoginRequest,
     MeetupBreakdownResponse,
     MeetupOption,
+    OtpRequestPayload,
+    OtpRequestResponse,
+    OtpVerifyPayload,
+    OtpVerifyResponse,
     Preset,
     ProgressivePlan,
     ProgressivePlanRequest,
     RegisterRequest,
+    ResetPasswordRequest,
     SavedMemberItem,
     SavedMemberRequest,
     SearchHistoryCreate,
@@ -283,30 +290,254 @@ def _validate_user_fields(name: str | None = None, email: str | None = None, pas
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Home station '{home_station_id}' not found.")
 
 
+@app.post("/api/auth/otp/request", response_model=OtpRequestResponse)
+def request_auth_otp(req: OtpRequestPayload):
+    """Generates independent 6-digit Email OTP & Mobile OTP challenges with 10-minute expiry."""
+    purpose = (req.purpose or "register").strip().lower()
+    if purpose not in ("register", "reset_password"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OTP purpose.")
+
+    norm_email = (req.email or "").strip().lower()
+    if not _EMAIL_RE.match(norm_email):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please enter a valid email address.")
+
+    try:
+        norm_phone = auth.normalize_phone(req.phone)
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
+
+    if purpose == "register":
+        if database.get_user_by_email(norm_email):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists.",
+            )
+        if database.get_user_by_phone(norm_phone):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this mobile number already exists.",
+            )
+    else:
+        existing = database.get_user_by_email(norm_email)
+        if not existing:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No account found with this email address.",
+            )
+        stored_phone = (existing.get("phone") or "").strip()
+        if stored_phone:
+            try:
+                stored_norm = auth.normalize_phone(stored_phone)
+            except ValueError:
+                stored_norm = stored_phone
+            if stored_norm != norm_phone:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Mobile number does not match the registered mobile number for this account.",
+                )
+
+    challenge_id = secrets.token_urlsafe(18)
+    email_otp = auth.generate_otp_code()
+    phone_otp = auth.generate_otp_code()
+    expires_at = int(time.time()) + 600
+
+    database.create_otp_challenge(
+        challenge_id=challenge_id,
+        purpose=purpose,
+        email=norm_email,
+        phone=norm_phone,
+        email_code_hash=auth.hash_otp_code(challenge_id, "email", email_otp),
+        phone_code_hash=auth.hash_otp_code(challenge_id, "phone", phone_otp),
+        expires_at=expires_at,
+    )
+
+    email_sent = auth.try_send_email_otp(norm_email, email_otp, purpose)
+    sms_sent = auth.try_send_sms_otp(norm_phone, phone_otp, purpose)
+
+    if email_sent and sms_sent:
+        delivery_mode = "live"
+        delivery_note = f"OTPs sent to {auth.mask_email(norm_email)} and {auth.mask_phone(norm_phone)}."
+    elif email_sent:
+        delivery_mode = "preview"
+        delivery_note = (
+            f"Email OTP sent to {auth.mask_email(norm_email)}. "
+            "SMS gateway is not configured on this server — use the mobile verification code shown below."
+        )
+    elif sms_sent:
+        delivery_mode = "preview"
+        delivery_note = (
+            f"Mobile OTP sent to {auth.mask_phone(norm_phone)}. "
+            "SMTP email gateway is not configured on this server — use the email verification code shown below."
+        )
+    else:
+        delivery_mode = "preview"
+        delivery_note = (
+            "Live Email/SMS gateway is not configured in this environment — "
+            "enter the generated Email OTP and Mobile OTP below to verify."
+        )
+
+    return OtpRequestResponse(
+        challenge_id=challenge_id,
+        expires_in_seconds=600,
+        delivery_mode=delivery_mode,
+        delivery_note=delivery_note,
+        masked_email=auth.mask_email(norm_email),
+        masked_phone=auth.mask_phone(norm_phone),
+        preview_email_otp=None if email_sent else email_otp,
+        preview_phone_otp=None if sms_sent else phone_otp,
+    )
+
+
+@app.post("/api/auth/otp/verify", response_model=OtpVerifyResponse)
+def verify_auth_otp(req: OtpVerifyPayload):
+    """Verifies both Email OTP and Mobile OTP against salted HMAC hashes and returns a single-use proof token."""
+    challenge = database.get_otp_challenge(req.challenge_id)
+    if not challenge:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Verification session not found. Please request new OTPs.",
+        )
+    if challenge.get("consumed_at"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification challenge already used. Please request new OTPs.",
+        )
+    if int(time.time()) > int(challenge["expires_at"]):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="OTP codes expired after 10 minutes. Please resend OTPs.",
+        )
+    if int(challenge["attempts"]) >= 5:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many incorrect OTP attempts. Please request new OTP codes.",
+        )
+
+    email_ok = auth.verify_otp_code(
+        req.challenge_id, "email", req.email_otp, challenge["email_code_hash"]
+    )
+    phone_ok = auth.verify_otp_code(
+        req.challenge_id, "phone", req.phone_otp, challenge["phone_code_hash"]
+    )
+    if not email_ok or not phone_ok:
+        attempts = database.increment_otp_attempts(req.challenge_id)
+        remaining = max(0, 5 - attempts)
+        if not email_ok and not phone_ok:
+            which = "Email and Mobile OTPs are incorrect"
+        elif not email_ok:
+            which = "Email OTP is incorrect"
+        else:
+            which = "Mobile OTP is incorrect"
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS if remaining == 0 else status.HTTP_400_BAD_REQUEST,
+            detail=f"{which}. {remaining} attempt{'s' if remaining != 1 else ''} remaining.",
+        )
+
+    database.mark_otp_challenge_verified(req.challenge_id)
+    proof_token = auth.create_otp_verification_token(
+        challenge_id=req.challenge_id,
+        purpose=challenge["purpose"],
+        email=challenge["email"],
+        phone=challenge["phone"],
+    )
+    return OtpVerifyResponse(
+        verification_token=proof_token,
+        purpose=challenge["purpose"],
+        email=challenge["email"],
+        phone=challenge["phone"],
+        verified=True,
+    )
+
+
+def _require_verified_otp_token(verification_token: str, expected_purpose: str, email: str, phone: str) -> str:
+    payload = auth.decode_otp_verification_token(verification_token or "")
+    if not payload or payload.get("purpose") != expected_purpose:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify both Email OTP and Mobile OTP before continuing.",
+        )
+    if payload.get("email") != email.strip().lower() or payload.get("phone") != phone.strip():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verified OTP does not match the entered email or mobile number.",
+        )
+    challenge_id = str(payload.get("cid") or "")
+    if not challenge_id or not database.consume_otp_challenge(challenge_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="OTP verification expired or already used. Please request a fresh OTP.",
+        )
+    return challenge_id
+
+
 @app.post("/api/auth/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def register_user(req: RegisterRequest):
-    """Registers a new user account with salted PBKDF2 password hashing."""
+    """Registers a new user account only after both Email OTP and Mobile OTP are verified."""
     _validate_user_fields(
         name=req.name,
         email=req.email,
         password=req.password,
         home_station_id=req.home_station_id,
     )
-    if database.get_user_by_email(req.email):
+    try:
+        norm_phone = auth.normalize_phone(req.phone)
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
+
+    norm_email = req.email.strip().lower()
+    if database.get_user_by_email(norm_email):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
         )
+    if database.get_user_by_phone(norm_phone):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this mobile number already exists.",
+        )
+
+    _require_verified_otp_token(req.verification_token, "register", norm_email, norm_phone)
+
     pw_hash = auth.hash_password(req.password)
     user = database.create_user(
         name=req.name,
-        email=req.email,
+        email=norm_email,
         password_hash=pw_hash,
-        phone=req.phone,
+        phone=norm_phone,
         home_station_id=req.home_station_id,
+        email_verified=True,
+        phone_verified=True,
     )
     token = auth.create_access_token(user.id, user.email)
     return AuthResponse(access_token=token, user=user)
+
+
+@app.post("/api/auth/reset-password", response_model=AuthResponse)
+def reset_password(req: ResetPasswordRequest):
+    """Resets password using a verified dual Email + Mobile OTP proof token."""
+    norm_email = req.email.strip().lower()
+    _validate_user_fields(email=norm_email, password=req.new_password)
+    try:
+        norm_phone = auth.normalize_phone(req.phone)
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
+
+    existing = database.get_user_by_email(norm_email)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User account not found.")
+
+    _require_verified_otp_token(req.verification_token, "reset_password", norm_email, norm_phone)
+
+    pw_hash = auth.hash_password(req.new_password)
+    updated = database.update_user_profile(
+        user_id=int(existing["id"]),
+        phone=norm_phone,
+        new_password_hash=pw_hash,
+    )
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    token = auth.create_access_token(updated.id, updated.email)
+    return AuthResponse(access_token=token, user=updated)
 
 
 @app.post("/api/auth/login", response_model=AuthResponse)
@@ -324,6 +555,8 @@ def login_user(req: LoginRequest):
         email=existing["email"],
         phone=existing["phone"] or "",
         home_station_id=existing["home_station_id"] or "",
+        email_verified=bool(existing.get("email_verified", False)),
+        phone_verified=bool(existing.get("phone_verified", False)),
         created_at=existing["created_at"],
     )
     token = auth.create_access_token(user.id, user.email)
@@ -342,6 +575,8 @@ def get_me(user_id: int = Depends(auth.get_current_user_id)):
         email=row["email"],
         phone=row["phone"] or "",
         home_station_id=row["home_station_id"] or "",
+        email_verified=bool(row.get("email_verified", False)),
+        phone_verified=bool(row.get("phone_verified", False)),
         created_at=row["created_at"],
     )
 

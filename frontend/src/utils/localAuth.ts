@@ -2,7 +2,12 @@ import metroRaw from '../data/metroData.json';
 import {
   AuthResponse,
   LoginRequest,
+  OtpRequestPayload,
+  OtpRequestResponse,
+  OtpVerifyPayload,
+  OtpVerifyResponse,
   RegisterRequest,
+  ResetPasswordRequest,
   SavedMemberItem,
   SearchHistoryCreate,
   SearchHistoryCreateResponse,
@@ -17,6 +22,29 @@ const USERS_KEY = 'metro_auth_users_v1';
 const MEMBERS_KEY = 'metro_saved_members_v1';
 const HISTORY_KEY = 'metro_search_history_v1';
 const SESSIONS_KEY = 'metro_auth_sessions_v1';
+const OTP_CHALLENGES_KEY = 'metro_auth_otp_v1';
+const OTP_PROOFS_KEY = 'metro_auth_proofs_v1';
+
+interface StoredOtpChallenge {
+  id: string;
+  purpose: 'register' | 'reset_password';
+  email: string;
+  phone: string;
+  email_code_hash: string;
+  phone_code_hash: string;
+  attempts: number;
+  expires_at: number;
+  verified_at: string;
+  consumed_at: string;
+}
+
+interface StoredOtpProof {
+  challenge_id: string;
+  purpose: 'register' | 'reset_password';
+  email: string;
+  phone: string;
+  exp: number;
+}
 
 interface StoredUser extends UserProfile {
   password_hash: string;
@@ -111,6 +139,47 @@ function validateEmail(email: string): boolean {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
 }
 
+function normalizePhoneLocal(rawPhone: string): string {
+  const cleaned = (rawPhone || '').trim().replace(/[\s\-().]+/g, '');
+  const hasPlus = cleaned.startsWith('+');
+  let digits = cleaned.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('0') && /^[6-9]\d{9}$/.test(digits.slice(1))) {
+    digits = digits.slice(1);
+  }
+  if (digits.length === 10 && /^[6-9]\d{9}$/.test(digits)) {
+    return `+91${digits}`;
+  }
+  if (digits.length === 12 && digits.startsWith('91') && /^[6-9]\d{9}$/.test(digits.slice(2))) {
+    return `+${digits}`;
+  }
+  if (digits.length >= 10 && digits.length <= 15) {
+    return hasPlus || digits.length > 10 ? `+${digits}` : digits;
+  }
+  throw new LocalAuthError('Please enter a valid 10-digit mobile number.', 400);
+}
+
+function maskEmailLocal(email: string): string {
+  const [local = '', domain = ''] = email.trim().split('@');
+  if (!domain) return email;
+  const prefix = local.length > 2 ? local.slice(0, 2) : local.slice(0, 1);
+  return `${prefix}***@${domain}`;
+}
+
+function maskPhoneLocal(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length <= 4) return phone;
+  return `******${digits.slice(-4)}`;
+}
+
+function generateSixDigitOtp(): string {
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return String(arr[0] % 1_000_000).padStart(6, '0');
+  }
+  return String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0');
+}
+
 function resolveUserIdFromToken(token: string | null): number {
   if (!token) {
     throw new LocalAuthError('Authentication required. Please log in.', 401);
@@ -138,8 +207,170 @@ function toPublicUser(u: StoredUser): UserProfile {
     email: u.email,
     phone: u.phone || '',
     home_station_id: u.home_station_id || '',
+    email_verified: u.email_verified ?? false,
+    phone_verified: u.phone_verified ?? false,
     created_at: u.created_at,
   };
+}
+
+export async function requestAuthOtpLocal(req: OtpRequestPayload): Promise<OtpRequestResponse> {
+  const purpose = req.purpose === 'reset_password' ? 'reset_password' : 'register';
+  const email = req.email.trim().toLowerCase();
+  if (!validateEmail(email)) {
+    throw new LocalAuthError('Please enter a valid email address.', 400);
+  }
+  const phone = normalizePhoneLocal(req.phone);
+  const users = readJson<StoredUser[]>(USERS_KEY, []);
+
+  if (purpose === 'register') {
+    if (users.some((u) => u.email.toLowerCase() === email)) {
+      throw new LocalAuthError('An account with this email already exists.', 409);
+    }
+    if (users.some((u) => u.phone && u.phone === phone)) {
+      throw new LocalAuthError('An account with this mobile number already exists.', 409);
+    }
+  } else {
+    const existing = users.find((u) => u.email.toLowerCase() === email);
+    if (!existing) {
+      throw new LocalAuthError('No account found with this email address.', 404);
+    }
+    if (existing.phone) {
+      let existingNorm = existing.phone;
+      try {
+        existingNorm = normalizePhoneLocal(existing.phone);
+      } catch {
+        // Keep stored raw string fallback
+      }
+      if (existingNorm !== phone) {
+        throw new LocalAuthError('Mobile number does not match this account.', 400);
+      }
+    }
+  }
+
+  const challengeId = `otp.${randomHex(12)}`;
+  const emailOtp = generateSixDigitOtp();
+  const phoneOtp = generateSixDigitOtp();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expiresAt = nowSec + 600;
+
+  const challenges = readJson<StoredOtpChallenge[]>(OTP_CHALLENGES_KEY, []).filter(
+    (c) => c.expires_at > nowSec - 300
+  );
+  challenges.push({
+    id: challengeId,
+    purpose,
+    email,
+    phone,
+    email_code_hash: await sha256Hex(`${challengeId}:email:${emailOtp}`),
+    phone_code_hash: await sha256Hex(`${challengeId}:phone:${phoneOtp}`),
+    attempts: 0,
+    expires_at: expiresAt,
+    verified_at: '',
+    consumed_at: '',
+  });
+  writeJson(OTP_CHALLENGES_KEY, challenges);
+
+  return {
+    challenge_id: challengeId,
+    expires_in_seconds: 600,
+    delivery_mode: 'preview',
+    delivery_note:
+      'Static/Offline PWA mode has no live Email or SMS gateway — enter the generated Email OTP and Mobile OTP below to verify.',
+    masked_email: maskEmailLocal(email),
+    masked_phone: maskPhoneLocal(phone),
+    preview_email_otp: emailOtp,
+    preview_phone_otp: phoneOtp,
+  };
+}
+
+export async function verifyAuthOtpLocal(req: OtpVerifyPayload): Promise<OtpVerifyResponse> {
+  const challenges = readJson<StoredOtpChallenge[]>(OTP_CHALLENGES_KEY, []);
+  const idx = challenges.findIndex((c) => c.id === req.challenge_id);
+  if (idx === -1) {
+    throw new LocalAuthError('Verification session not found. Please request new OTPs.', 404);
+  }
+  const ch = challenges[idx];
+  if (ch.consumed_at) {
+    throw new LocalAuthError('Verification challenge already used. Please request new OTPs.', 400);
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (nowSec > ch.expires_at) {
+    throw new LocalAuthError('OTP codes expired after 10 minutes. Please resend OTPs.', 400);
+  }
+  if (ch.attempts >= 5) {
+    throw new LocalAuthError('Too many incorrect OTP attempts. Please request new OTP codes.', 429);
+  }
+
+  const emailHash = await sha256Hex(`${ch.id}:email:${req.email_otp.trim()}`);
+  const phoneHash = await sha256Hex(`${ch.id}:phone:${req.phone_otp.trim()}`);
+  const emailOk = emailHash === ch.email_code_hash;
+  const phoneOk = phoneHash === ch.phone_code_hash;
+
+  if (!emailOk || !phoneOk) {
+    ch.attempts += 1;
+    challenges[idx] = ch;
+    writeJson(OTP_CHALLENGES_KEY, challenges);
+    const remaining = Math.max(0, 5 - ch.attempts);
+    const msg =
+      !emailOk && !phoneOk
+        ? 'Email and Mobile OTPs are incorrect'
+        : !emailOk
+        ? 'Email OTP is incorrect'
+        : 'Mobile OTP is incorrect';
+    throw new LocalAuthError(
+      `${msg}. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
+      remaining === 0 ? 429 : 400
+    );
+  }
+
+  ch.verified_at = new Date().toISOString();
+  challenges[idx] = ch;
+  writeJson(OTP_CHALLENGES_KEY, challenges);
+
+  const token = `otp_proof.${randomHex(16)}`;
+  const proofs = readJson<Record<string, StoredOtpProof>>(OTP_PROOFS_KEY, {});
+  proofs[token] = {
+    challenge_id: ch.id,
+    purpose: ch.purpose,
+    email: ch.email,
+    phone: ch.phone,
+    exp: nowSec + 900,
+  };
+  writeJson(OTP_PROOFS_KEY, proofs);
+
+  return {
+    verification_token: token,
+    purpose: ch.purpose,
+    email: ch.email,
+    phone: ch.phone,
+    verified: true,
+  };
+}
+
+function consumeOtpProofLocal(
+  token: string,
+  expectedPurpose: 'register' | 'reset_password',
+  email: string,
+  phone: string
+): void {
+  const proofs = readJson<Record<string, StoredOtpProof>>(OTP_PROOFS_KEY, {});
+  const proof = proofs[token];
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!proof || proof.purpose !== expectedPurpose || proof.exp < nowSec) {
+    throw new LocalAuthError('Please verify both Email OTP and Mobile OTP before continuing.', 403);
+  }
+  if (proof.email !== email.trim().toLowerCase() || proof.phone !== phone.trim()) {
+    throw new LocalAuthError('Verified OTP does not match entered email or mobile number.', 403);
+  }
+  const challenges = readJson<StoredOtpChallenge[]>(OTP_CHALLENGES_KEY, []);
+  const chIdx = challenges.findIndex((c) => c.id === proof.challenge_id);
+  if (chIdx === -1 || !challenges[chIdx].verified_at || challenges[chIdx].consumed_at) {
+    throw new LocalAuthError('OTP verification expired or already used.', 403);
+  }
+  challenges[chIdx].consumed_at = new Date().toISOString();
+  writeJson(OTP_CHALLENGES_KEY, challenges);
+  delete proofs[token];
+  writeJson(OTP_PROOFS_KEY, proofs);
 }
 
 export async function registerLocal(req: RegisterRequest): Promise<AuthResponse> {
@@ -147,6 +378,7 @@ export async function registerLocal(req: RegisterRequest): Promise<AuthResponse>
   const email = req.email.trim().toLowerCase();
   if (!name) throw new LocalAuthError('Full name cannot be empty.', 400);
   if (!validateEmail(email)) throw new LocalAuthError('Please enter a valid email address.', 400);
+  const phone = normalizePhoneLocal(req.phone);
   if (!req.password || req.password.length < 6) {
     throw new LocalAuthError('Password must be at least 6 characters.', 400);
   }
@@ -158,14 +390,21 @@ export async function registerLocal(req: RegisterRequest): Promise<AuthResponse>
   if (users.some((u) => u.email.toLowerCase() === email)) {
     throw new LocalAuthError('An account with this email already exists.', 409);
   }
+  if (users.some((u) => u.phone && u.phone === phone)) {
+    throw new LocalAuthError('An account with this mobile number already exists.', 409);
+  }
+
+  consumeOtpProofLocal(req.verification_token, 'register', email, phone);
 
   const nextId = users.reduce((m, u) => Math.max(m, u.id), 0) + 1;
   const newUser: StoredUser = {
     id: nextId,
     name,
     email,
-    phone: (req.phone || '').trim(),
+    phone,
     home_station_id: (req.home_station_id || '').trim(),
+    email_verified: true,
+    phone_verified: true,
     password_hash: await hashPassword(req.password),
     created_at: new Date().toISOString(),
   };
@@ -174,6 +413,32 @@ export async function registerLocal(req: RegisterRequest): Promise<AuthResponse>
 
   const token = createSessionToken(newUser.id);
   return { access_token: token, token_type: 'bearer', user: toPublicUser(newUser) };
+}
+
+export async function resetPasswordLocal(req: ResetPasswordRequest): Promise<AuthResponse> {
+  const email = req.email.trim().toLowerCase();
+  if (!validateEmail(email)) throw new LocalAuthError('Please enter a valid email address.', 400);
+  const phone = normalizePhoneLocal(req.phone);
+  if (!req.new_password || req.new_password.length < 6) {
+    throw new LocalAuthError('New password must be at least 6 characters.', 400);
+  }
+  const users = readJson<StoredUser[]>(USERS_KEY, []);
+  const idx = users.findIndex((u) => u.email.toLowerCase() === email);
+  if (idx === -1) throw new LocalAuthError('User account not found.', 404);
+
+  consumeOtpProofLocal(req.verification_token, 'reset_password', email, phone);
+
+  users[idx] = {
+    ...users[idx],
+    phone,
+    email_verified: true,
+    phone_verified: true,
+    password_hash: await hashPassword(req.new_password),
+  };
+  writeJson(USERS_KEY, users);
+
+  const token = createSessionToken(users[idx].id);
+  return { access_token: token, token_type: 'bearer', user: toPublicUser(users[idx]) };
 }
 
 export async function loginLocal(req: LoginRequest): Promise<AuthResponse> {

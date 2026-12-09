@@ -10,6 +10,11 @@ import {
   ProgressivePlan,
   RegisterRequest,
   LoginRequest,
+  ResetPasswordRequest,
+  OtpRequestPayload,
+  OtpRequestResponse,
+  OtpVerifyPayload,
+  OtpVerifyResponse,
   AuthResponse,
   UserProfile,
   UpdateProfileRequest,
@@ -35,9 +40,12 @@ import {
   LocalAuthError,
   loginLocal,
   registerLocal,
+  requestAuthOtpLocal,
+  resetPasswordLocal,
   saveUserHistoryLocal,
   saveUserMemberLocal,
   updateMeLocal,
+  verifyAuthOtpLocal,
 } from '../utils/localAuth';
 
 const API_BASE = '/api';
@@ -224,6 +232,34 @@ function authHeaders(): Record<string, string> {
     : { 'Content-Type': 'application/json' };
 }
 
+export async function requestAuthOtp(payload: OtpRequestPayload): Promise<OtpRequestResponse> {
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/auth/otp/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return handleResponse<OtpRequestResponse>(res);
+    },
+    () => requestAuthOtpLocal(payload)
+  );
+}
+
+export async function verifyAuthOtp(payload: OtpVerifyPayload): Promise<OtpVerifyResponse> {
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/auth/otp/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return handleResponse<OtpVerifyResponse>(res);
+    },
+    () => verifyAuthOtpLocal(payload)
+  );
+}
+
 export async function registerUser(
   payload: RegisterRequest,
   rememberMe = true
@@ -238,6 +274,25 @@ export async function registerUser(
       return handleResponse<AuthResponse>(res);
     },
     () => registerLocal(payload)
+  );
+  setStoredAuthToken(data.access_token, rememberMe);
+  return data;
+}
+
+export async function resetPasswordWithOtp(
+  payload: ResetPasswordRequest,
+  rememberMe = true
+): Promise<AuthResponse> {
+  const data = await withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return handleResponse<AuthResponse>(res);
+    },
+    () => resetPasswordLocal(payload)
   );
   setStoredAuthToken(data.access_token, rememberMe);
   return data;

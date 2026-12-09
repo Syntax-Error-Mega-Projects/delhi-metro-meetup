@@ -163,7 +163,7 @@ function App() {
       const isAuthEntry = !currentUser && !guestMode;
       metaTheme.setAttribute(
         'content',
-        darkMode ? '#0F172A' : isAuthEntry ? '#0B737E' : '#4F46E5'
+        darkMode ? '#0F172A' : isAuthEntry ? '#5B21B6' : '#4F46E5'
       );
     }
     try {
@@ -618,27 +618,27 @@ function App() {
   return (
     <div className="fixed inset-0 h-[100dvh] w-full bg-slate-50 dark:bg-slate-950 flex flex-col overflow-hidden overscroll-none">
       {/* Compact Top App Header */}
-      <header className="h-12 shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 flex items-center justify-between gap-2 z-30">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="h-12 shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-4 flex items-center justify-between gap-2 z-30 overflow-hidden">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0 overflow-hidden">
           <span className="text-lg sm:text-xl shrink-0">🚇</span>
-          <div className="min-w-0">
-            <h1 className="text-[13px] sm:text-base font-extrabold text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap">
+          <div className="flex-1 min-w-0 overflow-hidden">
+            <h1 className="text-[13px] sm:text-base font-extrabold text-slate-900 dark:text-slate-100 leading-tight truncate">
               <span className="sm:hidden">Metro Meetup</span>
               <span className="hidden sm:inline">Delhi-NCR Metro Meetup</span>
             </h1>
-            <p className="text-[10px] text-slate-500 dark:text-slate-400 hidden md:block">
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 hidden md:block truncate">
               {stations.length} stations • En-route zero-U-turn convergence planner
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {/* Install App Button (shown on supported browsers or iOS Safari when not yet installed) */}
           {!isStandalone && (installPrompt || isIOS) && (
             <button
               type="button"
               onClick={handleInstallClick}
-              className="px-2 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-sm transition-colors"
+              className="px-2 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10.5px] sm:text-[11px] font-bold flex items-center gap-1 shadow-sm transition-colors shrink-0"
               title="Download / Install app on your device for offline use"
             >
               <Download className="w-3.5 h-3.5" />
@@ -650,7 +650,7 @@ function App() {
           <button
             type="button"
             onClick={() => setDarkMode((d) => !d)}
-            className="p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-amber-300 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors"
+            className="p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-amber-300 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors shrink-0"
             title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
           >
@@ -659,7 +659,7 @@ function App() {
 
           {/* Real Clock Departure Picker */}
           <label
-            className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+            className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 sm:px-2 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
             title="Reference departure time"
           >
             <Clock className="w-3 h-3 text-indigo-600 dark:text-indigo-400 shrink-0" />
@@ -667,18 +667,18 @@ function App() {
               type="time"
               value={startTime}
               onChange={(e) => setStartTime(e.target.value)}
-              className="bg-transparent text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none w-[74px]"
+              className="bg-transparent text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none w-[62px] sm:w-[74px]"
             />
           </label>
 
           <button
             type="button"
             onClick={() => setFitTrigger((n) => n + 1)}
-            className="px-2 sm:px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/70 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors"
+            className="hidden sm:flex px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/70 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800 rounded-lg text-[11px] font-bold items-center gap-1 transition-colors shrink-0"
             title="Fit active group and routes on map"
           >
             <Compass className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Fit Map</span>
+            <span>Fit Map</span>
           </button>
 
           {/* Top-Right Profile (when signed in) or Login/Register button */}
