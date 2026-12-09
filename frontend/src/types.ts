@@ -195,6 +195,10 @@ export interface OtpRequestPayload {
   purpose: 'register' | 'reset_password';
   email: string;
   phone?: string;
+  name?: string;
+  password?: string;
+  home_station_id?: string;
+  isResend?: boolean;
 }
 
 export interface OtpRequestResponse {
@@ -211,6 +215,8 @@ export interface OtpRequestResponse {
 export interface OtpVerifyPayload {
   challenge_id: string;
   email_otp: string;
+  purpose?: 'register' | 'reset_password';
+  rememberMe?: boolean;
 }
 
 export interface OtpVerifyResponse {

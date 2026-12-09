@@ -83,11 +83,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setError(null);
   };
 
-  const requestEmailOtp = async (purpose: 'register' | 'reset_password') => {
+  const requestEmailOtp = async (purpose: 'register' | 'reset_password', isResend = false) => {
     const res = await api.requestAuthOtp({
       purpose,
       email: email.trim(),
       phone: purpose === 'register' ? phone.trim() : '',
+      name: purpose === 'register' ? name.trim() : undefined,
+      password: purpose === 'register' ? password : undefined,
+      home_station_id: purpose === 'register' ? homeStationId : undefined,
+      isResend,
     });
     setOtpChallenge(res);
     setEmailOtp('');
@@ -100,7 +104,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setError(null);
     setSubmitting(true);
     try {
-      await requestEmailOtp(mode === 'forgot' ? 'reset_password' : 'register');
+      await requestEmailOtp(mode === 'forgot' ? 'reset_password' : 'register', true);
     } catch (err: any) {
       setError(err?.message || 'Could not resend Email OTP. Please try again.');
     } finally {
@@ -181,6 +185,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         const verifyRes = await api.verifyAuthOtp({
           challenge_id: otpChallenge.challenge_id,
           email_otp: emailOtp.trim(),
+          purpose: 'register',
+          rememberMe,
         });
         const authRes = await api.registerUser(
           {
@@ -242,6 +248,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const verifyRes = await api.verifyAuthOtp({
         challenge_id: otpChallenge.challenge_id,
         email_otp: emailOtp.trim(),
+        purpose: 'reset_password',
+        rememberMe,
       });
       const authRes = await api.resetPasswordWithOtp(
         {

@@ -102,23 +102,56 @@ function stationNameLookup(stationId: string): string {
   return STATIC_STATIONS.find((s) => s.id === stationId)?.name || stationId;
 }
 
-async function callAuthOtpFunction<T>(body: Record<string, unknown>): Promise<T> {
-  const res = await fetch(`${SUPABASE_URL}/functions/v1/auth-otp`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: SUPABASE_PUBLISHABLE_KEY,
-    },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new SupabaseApiError(
-      data?.detail || data?.error || data?.message || `Authentication request failed (${res.status})`,
-      res.status
+function maskEmailLocal(email: string): string {
+  const [local = '', domain = ''] = email.trim().split('@');
+  if (!domain) return email;
+  const prefix = local.length > 2 ? local.slice(0, 2) : local.slice(0, 1);
+  return `${prefix}***@${domain}`;
+}
+
+function normalizeOptionalPhoneClient(rawPhone?: string): string {
+  const trimmed = (rawPhone || '').trim();
+  if (!trimmed) return '';
+  const cleaned = trimmed.replace(/[\s\-().]+/g, '');
+  const hasPlus = cleaned.startsWith('+');
+  let digits = cleaned.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('0') && /^[6-9]\d{9}$/.test(digits.slice(1))) {
+    digits = digits.slice(1);
+  }
+  if (digits.length === 10 && /^[6-9]\d{9}$/.test(digits)) {
+    return `+91${digits}`;
+  }
+  if (digits.length === 12 && digits.startsWith('91') && /^[6-9]\d{9}$/.test(digits.slice(2))) {
+    return `+${digits}`;
+  }
+  if (digits.length >= 10 && digits.length <= 15) {
+    return hasPlus || digits.length > 10 ? `+${digits}` : digits;
+  }
+  throw new SupabaseApiError('Please enter a valid 10-digit mobile number or leave it blank.', 400);
+}
+
+function formatSupabaseAuthError(err: any, fallback: string): SupabaseApiError {
+  const rawMsg = String(err?.message || fallback);
+  const lower = rawMsg.toLowerCase();
+  if (lower.includes('already registered') || lower.includes('already exists')) {
+    return new SupabaseApiError('An account with this email already exists.', 409);
+  }
+  if (lower.includes('rate limit') || err?.status === 429) {
+    return new SupabaseApiError('Too many email requests. Please wait a minute and try again.', 429);
+  }
+  if (lower.includes('error sending') || lower.includes('not authorized')) {
+    return new SupabaseApiError(
+      'Could not send OTP email. Check Gmail Custom SMTP settings in Supabase Auth.',
+      502
     );
   }
-  return data as T;
+  if (lower.includes('token') && (lower.includes('invalid') || lower.includes('expired'))) {
+    return new SupabaseApiError(
+      'Invalid or expired 6-digit Email OTP. Check your inbox or click Resend OTP.',
+      400
+    );
+  }
+  return new SupabaseApiError(rawMsg, err?.status || 400);
 }
 
 function mapProfileRow(row: any): UserProfile {
@@ -134,7 +167,10 @@ function mapProfileRow(row: any): UserProfile {
   };
 }
 
-async function ensureProfileRow(user: { id: string; email?: string; user_metadata?: any; created_at?: string }): Promise<UserProfile> {
+async function ensureProfileRow(
+  user: { id: string; email?: string; user_metadata?: any; created_at?: string },
+  overrides?: { name?: string; phone?: string; home_station_id?: string }
+): Promise<UserProfile> {
   const { data, error } = await supabase
     .from('profiles')
     .select('*')
@@ -148,69 +184,161 @@ async function ensureProfileRow(user: { id: string; email?: string; user_metadat
     return mapProfileRow(data);
   }
 
-  const fallbackName = String(user.user_metadata?.name || user.email?.split('@')[0] || 'User');
+  const fallbackName = String(
+    overrides?.name || user.user_metadata?.name || user.email?.split('@')[0] || 'User'
+  ).trim();
   const fallbackEmail = String(user.email || '').trim().toLowerCase();
+  const fallbackPhone = String(overrides?.phone ?? user.user_metadata?.phone ?? '').trim();
+  const fallbackHome = String(
+    overrides?.home_station_id ?? user.user_metadata?.home_station_id ?? ''
+  ).trim();
+
   const { data: inserted, error: insErr } = await supabase
     .from('profiles')
     .insert({
       id: user.id,
       name: fallbackName,
       email: fallbackEmail,
-      phone: '',
-      home_station_id: String(user.user_metadata?.home_station_id || ''),
+      phone: fallbackPhone,
+      home_station_id: fallbackHome,
       email_verified: true,
       phone_verified: false,
     })
     .select('*')
     .single();
+
   if (insErr) {
+    // If optional phone collides with another user's phone, save profile cleanly without losing the verified account
+    if (insErr.code === '23505' && fallbackPhone) {
+      const { data: retryRow, error: retryErr } = await supabase
+        .from('profiles')
+        .insert({
+          id: user.id,
+          name: fallbackName,
+          email: fallbackEmail,
+          phone: '',
+          home_station_id: fallbackHome,
+          email_verified: true,
+          phone_verified: false,
+        })
+        .select('*')
+        .single();
+      if (!retryErr && retryRow) {
+        return mapProfileRow(retryRow);
+      }
+    }
     throw new SupabaseApiError(insErr.message, 400);
   }
   return mapProfileRow(inserted);
 }
 
 export async function requestAuthOtpSupabase(payload: OtpRequestPayload): Promise<OtpRequestResponse> {
-  return callAuthOtpFunction<OtpRequestResponse>({
-    action: 'request_otp',
-    purpose: payload.purpose,
-    email: payload.email,
-    phone: payload.phone || '',
-  });
+  const normEmail = (payload.email || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normEmail)) {
+    throw new SupabaseApiError('Please enter a valid email address.', 400);
+  }
+  const normPhone = normalizeOptionalPhoneClient(payload.phone);
+
+  if (payload.purpose === 'reset_password') {
+    const { error } = await supabase.auth.resetPasswordForEmail(normEmail);
+    if (error) {
+      throw formatSupabaseAuthError(error, 'Could not send password recovery Email OTP.');
+    }
+    const maskedEmail = maskEmailLocal(normEmail);
+    return {
+      challenge_id: normEmail,
+      expires_in_seconds: 600,
+      delivery_mode: 'live',
+      delivery_note: `6-digit recovery OTP sent to ${maskedEmail}. Check your email inbox (or spam folder).`,
+      masked_email: maskedEmail,
+    };
+  }
+
+  if (payload.isResend) {
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: normEmail,
+    });
+    if (error) {
+      throw formatSupabaseAuthError(error, 'Could not resend signup OTP.');
+    }
+  } else {
+    if (!payload.password || payload.password.length < 6) {
+      throw new SupabaseApiError('Password must be at least 6 characters.', 400);
+    }
+    const { data, error } = await supabase.auth.signUp({
+      email: normEmail,
+      password: payload.password,
+      options: {
+        data: {
+          name: (payload.name || '').trim(),
+          phone: normPhone,
+          home_station_id: (payload.home_station_id || '').trim(),
+        },
+      },
+    });
+    if (error) {
+      throw formatSupabaseAuthError(error, 'Could not send Email OTP.');
+    }
+    if (data.user && (!data.user.identities || data.user.identities.length === 0)) {
+      throw new SupabaseApiError('An account with this email already exists.', 409);
+    }
+  }
+
+  const maskedEmail = maskEmailLocal(normEmail);
+  return {
+    challenge_id: normEmail,
+    expires_in_seconds: 600,
+    delivery_mode: 'live',
+    delivery_note: `6-digit verification OTP sent to ${maskedEmail}. Check your email inbox (or spam folder).`,
+    masked_email: maskedEmail,
+  };
 }
 
 export async function verifyAuthOtpSupabase(payload: OtpVerifyPayload): Promise<OtpVerifyResponse> {
-  return callAuthOtpFunction<OtpVerifyResponse>({
-    action: 'verify_otp',
-    challenge_id: payload.challenge_id,
-    email_otp: payload.email_otp,
+  const normEmail = (payload.challenge_id || '').trim().toLowerCase();
+  const token = (payload.email_otp || '').trim();
+  const otpType = payload.purpose === 'reset_password' ? 'recovery' : 'signup';
+
+  setAuthRememberPreference(payload.rememberMe ?? true);
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: normEmail,
+    token,
+    type: otpType,
   });
+
+  if (error || !data.session || !data.user) {
+    throw formatSupabaseAuthError(error, 'Invalid or expired 6-digit Email OTP.');
+  }
+
+  return {
+    verification_token: data.session.access_token,
+    purpose: payload.purpose || 'register',
+    email: data.user.email || normEmail,
+    verified: true,
+  };
 }
 
 export async function registerSupabase(
   payload: RegisterRequest,
   rememberMe = true
 ): Promise<AuthResponse> {
-  await callAuthOtpFunction<{ ok: boolean }>({
-    action: 'complete_register',
-    name: payload.name,
-    email: payload.email,
-    phone: payload.phone || '',
-    password: payload.password,
-    home_station_id: payload.home_station_id || '',
-    verification_token: payload.verification_token,
-  });
-
   setAuthRememberPreference(rememberMe);
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: payload.email.trim().toLowerCase(),
-    password: payload.password,
-  });
-  if (error || !data.session || !data.user) {
-    throw new SupabaseApiError(error?.message || 'Account created, please log in.', 400);
+  const {
+    data: { session },
+    error,
+  } = await supabase.auth.getSession();
+  if (error || !session || !session.user) {
+    throw new SupabaseApiError('Please verify your Email OTP first.', 403);
   }
-  const profile = await ensureProfileRow(data.user);
+  const normPhone = normalizeOptionalPhoneClient(payload.phone);
+  const profile = await ensureProfileRow(session.user, {
+    name: payload.name,
+    phone: normPhone,
+    home_station_id: payload.home_station_id,
+  });
   return {
-    access_token: data.session.access_token,
+    access_token: session.access_token,
     token_type: 'bearer',
     user: profile,
   };
@@ -220,24 +348,19 @@ export async function resetPasswordSupabase(
   payload: ResetPasswordRequest,
   rememberMe = true
 ): Promise<AuthResponse> {
-  await callAuthOtpFunction<{ ok: boolean }>({
-    action: 'complete_reset',
-    email: payload.email,
-    new_password: payload.new_password,
-    verification_token: payload.verification_token,
-  });
-
   setAuthRememberPreference(rememberMe);
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: payload.email.trim().toLowerCase(),
+  const { data, error } = await supabase.auth.updateUser({
     password: payload.new_password,
   });
-  if (error || !data.session || !data.user) {
-    throw new SupabaseApiError(error?.message || 'Password reset succeeded, please log in.', 400);
+  if (error || !data.user) {
+    throw formatSupabaseAuthError(error, 'Failed to update password.');
   }
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
   const profile = await ensureProfileRow(data.user);
   return {
-    access_token: data.session.access_token,
+    access_token: session?.access_token || '',
     token_type: 'bearer',
     user: profile,
   };
