@@ -1531,30 +1531,32 @@ export const MetroMap: React.FC<MetroMapProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <select
-                value={Math.min(assignFriendTarget, Math.max(friends.length - 1, 0))}
-                onChange={(e) => setAssignFriendTarget(Number(e.target.value))}
-                className="flex-1 text-xs border border-slate-200 rounded-lg px-2 py-1.5 bg-slate-50 text-slate-700 font-medium"
-              >
-                {friends.map((f, idx) => (
-                  <option key={idx} value={idx}>
-                    Move {f.name || `M${idx + 1}`}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => {
-                  const targetIdx = Math.min(assignFriendTarget, Math.max(friends.length - 1, 0));
-                  onAssignFriendOrigin(targetIdx, inspectedStation);
-                  setInspectedStation(null);
-                }}
-                className="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold"
-              >
-                Move
-              </button>
-            </div>
+            {friends.length > 0 && (
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={Math.min(assignFriendTarget, Math.max(friends.length - 1, 0))}
+                  onChange={(e) => setAssignFriendTarget(Number(e.target.value))}
+                  className="flex-1 text-xs border border-slate-200 rounded-lg px-2 py-1.5 bg-slate-50 text-slate-700 font-medium"
+                >
+                  {friends.map((f, idx) => (
+                    <option key={idx} value={idx}>
+                      Move {f.name || `M${idx + 1}`}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetIdx = Math.min(assignFriendTarget, Math.max(friends.length - 1, 0));
+                    onAssignFriendOrigin(targetIdx, inspectedStation);
+                    setInspectedStation(null);
+                  }}
+                  className="px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-bold"
+                >
+                  Move
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
@@ -1572,7 +1574,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
         )}
 
         {/* Member Color Key Strip when no inspected popover */}
-        {!inspectedStation && (
+        {!inspectedStation && (friends.length > 0 || destinationId) && (
           <div className="hidden sm:flex absolute bottom-3 right-3 items-center gap-2 bg-white/90 backdrop-blur border border-slate-200 rounded-xl px-2.5 py-1 shadow-sm text-[11px] pointer-events-none z-10">
             {friends.slice(0, 5).map((f, idx) => (
               <span key={idx} className="inline-flex items-center gap-1 font-semibold text-slate-700">
@@ -1581,10 +1583,14 @@ export const MetroMap: React.FC<MetroMapProps> = ({
               </span>
             ))}
             {friends.length > 5 && <span className="text-slate-400">+{friends.length - 5}</span>}
-            <span className="text-slate-300">|</span>
-            <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
-              <Sparkles className="w-3 h-3" /> Dest
-            </span>
+            {destinationId && (
+              <>
+                {friends.length > 0 && <span className="text-slate-300">|</span>}
+                <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                  <Sparkles className="w-3 h-3" /> Dest
+                </span>
+              </>
+            )}
           </div>
         )}
       </div>

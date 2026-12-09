@@ -48,7 +48,6 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
   };
 
   const handleRemoveFriend = (index: number) => {
-    if (friends.length <= 2) return;
     const updated = friends.filter((_, i) => i !== index);
     onChange(updated);
   };
@@ -63,6 +62,11 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
       </div>
 
       <div className="space-y-2">
+        {friends.length === 0 && (
+          <div className="p-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-center text-xs text-slate-500">
+            No members added yet. Tap any station on the map or click <strong>Add Member</strong> below.
+          </div>
+        )}
         {friends.map((friend, index) => {
           const friendError = errors[index];
           const color = getFriendColor(index);
@@ -123,13 +127,8 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
                 <button
                   type="button"
                   onClick={() => handleRemoveFriend(index)}
-                  disabled={friends.length <= 2}
-                  title={friends.length <= 2 ? 'Min 2 members' : 'Remove member'}
-                  className={`p-1.5 rounded-lg shrink-0 ${
-                    friends.length <= 2
-                      ? 'text-slate-300 cursor-not-allowed'
-                      : 'text-slate-400 hover:text-red-600 hover:bg-red-50'
-                  }`}
+                  title="Remove member"
+                  className="p-1.5 rounded-lg shrink-0 text-slate-400 hover:text-red-600 hover:bg-red-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>

@@ -44,20 +44,16 @@ function App() {
   const [edges, setEdges] = useState<TrackSegment[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Form State
-  const [friends, setFriends] = useState<FriendInput[]>([
-    { name: 'Aman', origin_station_id: 'HAIDERPUR_BADLI_MOR' },
-    { name: 'Priya', origin_station_id: 'UTTAM_NAGAR_WEST' },
-    { name: 'Rohan', origin_station_id: 'HAUZ_KHAS' },
-  ]);
-  const [destinationId, setDestinationId] = useState<string>('NEW_DELHI');
+  // Form State (Starts empty — no preloaded names or routes)
+  const [friends, setFriends] = useState<FriendInput[]>([]);
+  const [destinationId, setDestinationId] = useState<string>('');
   const [startTime, setStartTime] = useState<string>(() => getDefaultStartTime());
   const [includeUnderConstruction, setIncludeUnderConstruction] = useState<boolean>(false);
   const [planningMode, setPlanningMode] = useState<PlanningMode>('progressive');
 
   // Responsive Shell State
-  const [desktopGroupOpen, setDesktopGroupOpen] = useState<boolean>(false);
-  const [mobileTab, setMobileTab] = useState<MobileSheetTab>('plan');
+  const [desktopGroupOpen, setDesktopGroupOpen] = useState<boolean>(true);
+  const [mobileTab, setMobileTab] = useState<MobileSheetTab>('group');
   const [mobileSnap, setMobileSnap] = useState<MobileSheetSnap>('peek');
 
   // Map Interaction State
@@ -215,7 +211,6 @@ function App() {
         const [s, e] = await Promise.all([api.fetchStations(), api.fetchEdges()]);
         setStations(s);
         setEdges(e);
-        runPlanner(friends, destinationId, false, 'progressive', true);
       } catch (err) {
         console.error('Failed to init:', err);
         setErrorMessage('Could not load metro network from API. Please verify backend is running.');
@@ -403,7 +398,10 @@ function App() {
       ? progressivePlans[Math.min(selectedPlanIndex, progressivePlans.length - 1)]
       : null;
 
-  const destinationName = stationNameById.get(destinationId) || 'Select Destination';
+  const validMemberCount = friends.filter((f) => Boolean(f.origin_station_id)).length;
+  const isReadyForRoutes = validMemberCount >= 2 && Boolean(destinationId);
+
+  const destinationName = stationNameById.get(destinationId) || 'No destination';
 
   if (loading) {
     return (
@@ -467,30 +465,40 @@ function App() {
           <div className="border-b border-slate-200 bg-slate-50/70 p-3 space-y-2.5 shrink-0">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                {friends.map((f, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => f.origin_station_id && triggerFocusStation(f.origin_station_id)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[11px] font-bold text-slate-700 hover:border-indigo-300"
-                    title={stationNameById.get(f.origin_station_id) || 'Unassigned'}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: getFriendColor(idx) }}
-                    />
-                    <span className="truncate max-w-[70px]">{f.name || `M${idx + 1}`}</span>
-                  </button>
-                ))}
-                <span className="text-slate-400 text-xs">→</span>
-                <button
-                  type="button"
-                  onClick={() => destinationId && triggerFocusStation(destinationId)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800"
-                >
-                  <MapPin className="w-3 h-3" />
-                  <span className="truncate max-w-[110px]">{destinationName}</span>
-                </button>
+                {friends.length === 0 ? (
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Tap any station on the map to add members
+                  </span>
+                ) : (
+                  friends.map((f, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => f.origin_station_id && triggerFocusStation(f.origin_station_id)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[11px] font-bold text-slate-700 hover:border-indigo-300"
+                      title={stationNameById.get(f.origin_station_id) || 'Unassigned'}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: getFriendColor(idx) }}
+                      />
+                      <span className="truncate max-w-[70px]">{f.name || `M${idx + 1}`}</span>
+                    </button>
+                  ))
+                )}
+                {destinationId && (
+                  <>
+                    <span className="text-slate-400 text-xs">→</span>
+                    <button
+                      type="button"
+                      onClick={() => triggerFocusStation(destinationId)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800"
+                    >
+                      <MapPin className="w-3 h-3" />
+                      <span className="truncate max-w-[110px]">{destinationName}</span>
+                    </button>
+                  </>
+                )}
               </div>
 
               <button
@@ -580,7 +588,27 @@ function App() {
               </div>
             )}
 
-            {planningMode === 'progressive' ? (
+            {!isReadyForRoutes ? (
+              <div className="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-4 space-y-2.5 text-xs text-slate-600">
+                <div className="font-bold text-slate-800">How to plan your group route:</div>
+                <div className="flex items-center gap-2">
+                  <span className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${validMemberCount >= 2 ? 'bg-emerald-600 text-white' : 'bg-indigo-100 text-indigo-700'}`}>
+                    1
+                  </span>
+                  <span>
+                    Tap any stations on the map to add <strong>2+ members</strong> ({validMemberCount}/2 added)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${destinationId ? 'bg-emerald-600 text-white' : 'bg-indigo-100 text-indigo-700'}`}>
+                    2
+                  </span>
+                  <span>
+                    Pick a <strong>Destination</strong> ({destinationId ? destinationName : 'not selected'})
+                  </span>
+                </div>
+              </div>
+            ) : planningMode === 'progressive' ? (
               <ProgressivePlanPanel
                 plans={progressivePlans}
                 selectedPlanIndex={selectedPlanIndex}
@@ -735,7 +763,9 @@ function App() {
                     ? activeProgressivePlan.plan_title
                     : selectedOption
                     ? `Via ${selectedOption.meetup_station_name} → ${destinationName}`
-                    : `${friends.length} members → ${destinationName}`}
+                    : friends.length === 0
+                    ? 'Tap any station on map to add Member 1'
+                    : `${friends.length} member${friends.length === 1 ? '' : 's'} → ${destinationName}`}
                 </span>
                 <span className="text-indigo-600 flex items-center gap-0.5 shrink-0 ml-2">
                   {mobileSnap === 'min' ? (
@@ -807,23 +837,38 @@ function App() {
           {mobileSnap !== 'min' && (
             <div className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-3">
               {mobileTab === 'plan' && (
-                <ProgressivePlanPanel
-                  plans={progressivePlans}
-                  selectedPlanIndex={selectedPlanIndex}
-                  onSelectPlan={(idx) => {
-                    setSelectedPlanIndex(idx);
-                    setFocusedFriendIndex(null);
-                    setFitTrigger((n) => n + 1);
-                  }}
-                  focusedFriendIndex={focusedFriendIndex}
-                  onFocusFriend={setFocusedFriendIndex}
-                  onFocusStation={(id) => {
-                    triggerFocusStation(id);
-                    setMobileSnap('peek');
-                  }}
-                  startTime={startTime}
-                  isLoading={isPlanningProgressive}
-                />
+                !isReadyForRoutes ? (
+                  <div className="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-3.5 space-y-2.5 text-xs text-slate-600">
+                    <div className="font-bold text-slate-800">Start by picking stations on the map:</div>
+                    <div>1. Add at least 2 members ({validMemberCount}/2 added)</div>
+                    <div>2. Pick a destination ({destinationId ? destinationName : 'none yet'})</div>
+                    <button
+                      type="button"
+                      onClick={() => setMobileTab('group')}
+                      className="w-full py-2 bg-indigo-600 text-white font-bold rounded-xl text-xs"
+                    >
+                      Open Group &amp; Destination Setup
+                    </button>
+                  </div>
+                ) : (
+                  <ProgressivePlanPanel
+                    plans={progressivePlans}
+                    selectedPlanIndex={selectedPlanIndex}
+                    onSelectPlan={(idx) => {
+                      setSelectedPlanIndex(idx);
+                      setFocusedFriendIndex(null);
+                      setFitTrigger((n) => n + 1);
+                    }}
+                    focusedFriendIndex={focusedFriendIndex}
+                    onFocusFriend={setFocusedFriendIndex}
+                    onFocusStation={(id) => {
+                      triggerFocusStation(id);
+                      setMobileSnap('peek');
+                    }}
+                    startTime={startTime}
+                    isLoading={isPlanningProgressive}
+                  />
+                )
               )}
 
               {mobileTab === 'group' && (
