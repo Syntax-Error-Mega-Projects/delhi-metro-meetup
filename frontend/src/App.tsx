@@ -19,18 +19,25 @@ import {
   CheckCircle2,
   Clock,
   Compass,
+  Download,
   Flag,
   Loader2,
   Map as MapIcon,
   MapPin,
   Moon,
   Route,
+  Share,
   SlidersHorizontal,
   Sun,
   Undo2,
   Users,
   X,
 } from 'lucide-react';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 type MobileSheetTab = 'members' | 'destination' | 'plan';
 
@@ -53,12 +60,62 @@ function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', darkMode ? '#0F172A' : '#4F46E5');
+    }
     try {
       localStorage.setItem('metro_theme', darkMode ? 'dark' : 'light');
     } catch {
       // Ignore storage failures in restricted contexts
     }
   }, [darkMode]);
+
+  // PWA Install Prompt State
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isStandalone, setIsStandalone] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+    );
+  });
+  const [isIOS] = useState<boolean>(() => {
+    if (typeof navigator === 'undefined') return false;
+    return /iPad|iPhone|iPod/.test(navigator.userAgent);
+  });
+  const [showIOSInstallModal, setShowIOSInstallModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const handleAppInstalled = () => {
+      setInstallPrompt(null);
+      setIsStandalone(true);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        setInstallPrompt(null);
+      }
+      return;
+    }
+    if (isIOS && !isStandalone) {
+      setShowIOSInstallModal(true);
+    }
+  };
 
   // Form State (Starts empty — no preloaded names or routes)
   const [friends, setFriends] = useState<FriendInput[]>([]);
@@ -363,6 +420,19 @@ function App() {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Install App Button (shown on supported browsers or iOS Safari when not yet installed) */}
+          {!isStandalone && (installPrompt || isIOS) && (
+            <button
+              type="button"
+              onClick={handleInstallClick}
+              className="px-2 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-sm transition-colors"
+              title="Download / Install app on your device for offline use"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Install</span>
+            </button>
+          )}
+
           {/* Dark Mode Toggle */}
           <button
             type="button"
@@ -882,6 +952,45 @@ function App() {
             </button>
           </nav>
         </section>
+        {/* iOS Safari Add-to-Home-Screen Helper Modal */}
+        {showIOSInstallModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+            <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
+                  Install Metro Meetup App
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowIOSInstallModal(false)}
+                  className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Install this planner on your iPhone/iPad home screen so it launches full screen and works completely offline in the metro:
+              </p>
+              <ol className="text-xs text-slate-700 dark:text-slate-200 space-y-2 bg-slate-50 dark:bg-slate-800/80 p-3 rounded-xl">
+                <li className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">1</span>
+                  <span>Tap Safari&apos;s <Share className="w-3.5 h-3.5 inline text-indigo-600 dark:text-indigo-400" /> <strong>Share</strong> button</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">2</span>
+                  <span>Scroll down &amp; tap <strong>Add to Home Screen</strong></span>
+                </li>
+              </ol>
+              <button
+                type="button"
+                onClick={() => setShowIOSInstallModal(false)}
+                className="w-full py-2 bg-slate-900 dark:bg-indigo-600 text-white rounded-xl text-xs font-bold"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
