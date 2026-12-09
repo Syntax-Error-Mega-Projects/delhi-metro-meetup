@@ -45,18 +45,25 @@ const AUTH_TOKEN_KEY = 'metro_auth_token_v1';
 
 export function getStoredAuthToken(): string | null {
   try {
-    return localStorage.getItem(AUTH_TOKEN_KEY);
+    return sessionStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem(AUTH_TOKEN_KEY);
   } catch {
     return null;
   }
 }
 
-export function setStoredAuthToken(token: string | null): void {
+export function setStoredAuthToken(token: string | null, rememberMe = true): void {
   try {
     if (token) {
-      localStorage.setItem(AUTH_TOKEN_KEY, token);
+      if (rememberMe) {
+        localStorage.setItem(AUTH_TOKEN_KEY, token);
+        sessionStorage.removeItem(AUTH_TOKEN_KEY);
+      } else {
+        sessionStorage.setItem(AUTH_TOKEN_KEY, token);
+        localStorage.removeItem(AUTH_TOKEN_KEY);
+      }
     } else {
       localStorage.removeItem(AUTH_TOKEN_KEY);
+      sessionStorage.removeItem(AUTH_TOKEN_KEY);
     }
   } catch {
     // Ignore storage failures
@@ -217,7 +224,10 @@ function authHeaders(): Record<string, string> {
     : { 'Content-Type': 'application/json' };
 }
 
-export async function registerUser(payload: RegisterRequest): Promise<AuthResponse> {
+export async function registerUser(
+  payload: RegisterRequest,
+  rememberMe = true
+): Promise<AuthResponse> {
   const data = await withFallback(
     async () => {
       const res = await fetch(`${API_BASE}/auth/register`, {
@@ -229,11 +239,14 @@ export async function registerUser(payload: RegisterRequest): Promise<AuthRespon
     },
     () => registerLocal(payload)
   );
-  setStoredAuthToken(data.access_token);
+  setStoredAuthToken(data.access_token, rememberMe);
   return data;
 }
 
-export async function loginUser(payload: LoginRequest): Promise<AuthResponse> {
+export async function loginUser(
+  payload: LoginRequest,
+  rememberMe = true
+): Promise<AuthResponse> {
   const data = await withFallback(
     async () => {
       const res = await fetch(`${API_BASE}/auth/login`, {
@@ -245,7 +258,7 @@ export async function loginUser(payload: LoginRequest): Promise<AuthResponse> {
     },
     () => loginLocal(payload)
   );
-  setStoredAuthToken(data.access_token);
+  setStoredAuthToken(data.access_token, rememberMe);
   return data;
 }
 

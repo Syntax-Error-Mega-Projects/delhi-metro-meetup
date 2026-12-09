@@ -65,19 +65,6 @@ function App() {
     }
   });
 
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', darkMode ? '#0F172A' : '#4F46E5');
-    }
-    try {
-      localStorage.setItem('metro_theme', darkMode ? 'dark' : 'light');
-    } catch {
-      // Ignore storage failures in restricted contexts
-    }
-  }, [darkMode]);
-
   // PWA Install Prompt State
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState<boolean>(() => {
@@ -159,6 +146,7 @@ function App() {
 
   // Auth, Profile, History & Previous Members State
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [guestMode, setGuestMode] = useState<boolean>(false);
   const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>([]);
   const [savedMembers, setSavedMembers] = useState<SavedMemberItem[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -167,6 +155,23 @@ function App() {
   const requestSeqRef = useRef(0);
   const currentUserRef = useRef<UserProfile | null>(null);
   currentUserRef.current = currentUser;
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      const isAuthEntry = !currentUser && !guestMode;
+      metaTheme.setAttribute(
+        'content',
+        darkMode ? '#0F172A' : isAuthEntry ? '#0B737E' : '#4F46E5'
+      );
+    }
+    try {
+      localStorage.setItem('metro_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // Ignore storage failures in restricted contexts
+    }
+  }, [darkMode, currentUser, guestMode]);
 
   const stationNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -306,6 +311,7 @@ function App() {
 
   const handleAuthSuccess = async (res: AuthResponse) => {
     setCurrentUser(res.user);
+    setGuestMode(false);
     setAuthModalOpen(false);
     setMapNotice({ message: `Signed in as ${res.user.name}` });
     try {
@@ -320,6 +326,7 @@ function App() {
   const handleLogout = () => {
     api.logoutUser();
     setCurrentUser(null);
+    setGuestMode(false);
     setSearchHistory([]);
     setSavedMembers([]);
     setProfileModalOpen(false);
@@ -541,6 +548,45 @@ function App() {
 
   const destinationName = stationNameById.get(destinationId) || 'No destination';
 
+  const iosInstallModal = showIOSInstallModal ? (
+    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+      <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
+            Install Metro Meetup App
+          </h3>
+          <button
+            type="button"
+            onClick={() => setShowIOSInstallModal(false)}
+            className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+          Install this planner on your iPhone/iPad home screen so it launches full screen and works completely offline in the metro:
+        </p>
+        <ol className="text-xs text-slate-700 dark:text-slate-200 space-y-2 bg-slate-50 dark:bg-slate-800/80 p-3 rounded-xl">
+          <li className="flex items-center gap-2">
+            <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">1</span>
+            <span>Tap Safari&apos;s <Share className="w-3.5 h-3.5 inline text-indigo-600 dark:text-indigo-400" /> <strong>Share</strong> button</span>
+          </li>
+          <li className="flex items-center gap-2">
+            <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">2</span>
+            <span>Scroll down &amp; tap <strong>Add to Home Screen</strong></span>
+          </li>
+        </ol>
+        <button
+          type="button"
+          onClick={() => setShowIOSInstallModal(false)}
+          className="w-full py-2 bg-slate-900 dark:bg-indigo-600 text-white rounded-xl text-xs font-bold"
+        >
+          Got it
+        </button>
+      </div>
+    </div>
+  ) : null;
+
   if (loading) {
     return (
       <div className="h-[100dvh] flex flex-col items-center justify-center gap-3 text-indigo-600 dark:text-indigo-400 bg-slate-50 dark:bg-slate-950">
@@ -549,6 +595,23 @@ function App() {
           Loading Delhi-NCR Metro map...
         </p>
       </div>
+    );
+  }
+
+  if (!currentUser && !guestMode) {
+    return (
+      <>
+        <AuthModal
+          stations={stations}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          canInstall={!isStandalone && (Boolean(installPrompt) || isIOS)}
+          onInstallClick={handleInstallClick}
+          onSuccess={handleAuthSuccess}
+          onContinueGuest={() => setGuestMode(true)}
+        />
+        {iosInstallModal}
+      </>
     );
   }
 
@@ -1146,6 +1209,10 @@ function App() {
         {authModalOpen && (
           <AuthModal
             stations={stations}
+            darkMode={darkMode}
+            onToggleDarkMode={() => setDarkMode((d) => !d)}
+            canInstall={!isStandalone && (Boolean(installPrompt) || isIOS)}
+            onInstallClick={handleInstallClick}
             onSuccess={handleAuthSuccess}
             onClose={() => setAuthModalOpen(false)}
           />
@@ -1170,44 +1237,7 @@ function App() {
         )}
 
         {/* iOS Safari Add-to-Home-Screen Helper Modal */}
-        {showIOSInstallModal && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
-            <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
-                  Install Metro Meetup App
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setShowIOSInstallModal(false)}
-                  className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Install this planner on your iPhone/iPad home screen so it launches full screen and works completely offline in the metro:
-              </p>
-              <ol className="text-xs text-slate-700 dark:text-slate-200 space-y-2 bg-slate-50 dark:bg-slate-800/80 p-3 rounded-xl">
-                <li className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">1</span>
-                  <span>Tap Safari&apos;s <Share className="w-3.5 h-3.5 inline text-indigo-600 dark:text-indigo-400" /> <strong>Share</strong> button</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">2</span>
-                  <span>Scroll down &amp; tap <strong>Add to Home Screen</strong></span>
-                </li>
-              </ol>
-              <button
-                type="button"
-                onClick={() => setShowIOSInstallModal(false)}
-                className="w-full py-2 bg-slate-900 dark:bg-indigo-600 text-white rounded-xl text-xs font-bold"
-              >
-                Got it
-              </button>
-            </div>
-          </div>
-        )}
+        {iosInstallModal}
       </div>
     </div>
   );
