@@ -10,7 +10,7 @@ import {
   MapClickMode,
 } from './types';
 import * as api from './services/api';
-import { FriendInputList } from './components/FriendInputList';
+import { FriendInputList, MemberDraft } from './components/FriendInputList';
 import { DestinationSelect } from './components/DestinationSelect';
 import { MeetupCard } from './components/MeetupCard';
 import { MeetupDetailPanel } from './components/MeetupDetailPanel';
@@ -20,6 +20,7 @@ import { getFriendColor } from './constants/lines';
 import { getDefaultStartTime } from './utils/time';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -56,9 +57,10 @@ function App() {
   const [desktopGroupOpen, setDesktopGroupOpen] = useState<boolean>(true);
   const [mobileTab, setMobileTab] = useState<MobileSheetTab>('members');
   const [mobileSnap, setMobileSnap] = useState<MobileSheetSnap>('closed');
+  const [memberDraft, setMemberDraft] = useState<MemberDraft | null>(null);
 
-  // Map Interaction State
-  const [clickMode, setClickMode] = useState<MapClickMode>({ type: 'add_member' });
+  // Map Interaction State (default 'inspect' shows station card on tap)
+  const [clickMode, setClickMode] = useState<MapClickMode>({ type: 'inspect' });
   const [focusTarget, setFocusTarget] = useState<{ id: string; seq: number } | null>(null);
   const triggerFocusStation = useCallback((id: string) => {
     setFocusTarget((prev) => ({ id, seq: (prev?.seq || 0) + 1 }));
@@ -67,7 +69,6 @@ function App() {
 
   const [mapNotice, setMapNotice] = useState<{
     message: string;
-    addedMemberIndex?: number;
     undoFriends?: FriendInput[];
   } | null>(null);
 
@@ -296,44 +297,44 @@ function App() {
       );
       return;
     }
-    const prevFriends = [...friends];
-    const emptyIdx = friends.findIndex((f) => !f.origin_station_id);
-    let updated: FriendInput[];
-    let targetIdx: number;
-    let labelName: string;
-
-    if (emptyIdx !== -1) {
-      updated = [...friends];
-      targetIdx = emptyIdx;
-      labelName = updated[emptyIdx].name || `Member ${emptyIdx + 1}`;
-      updated[emptyIdx] = { ...updated[emptyIdx], origin_station_id: station.id };
-    } else {
-      targetIdx = friends.length;
-      labelName = `Member ${targetIdx + 1}`;
-      updated = [...friends, { name: labelName, origin_station_id: station.id }];
-    }
 
     const nextUC = station.is_under_construction ? true : includeUnderConstruction;
     if (station.is_under_construction) {
       setIncludeUnderConstruction(true);
     }
 
-    setFriends(updated);
-    setErrorMessage(null);
-    setMapNotice({
-      message: `${emptyIdx !== -1 ? 'Assigned' : 'Added'} ${labelName} at ${station.name}`,
-      addedMemberIndex: targetIdx,
-      undoFriends: prevFriends,
-    });
-    syncRoutesIfReady(updated, destinationId, nextUC, planningMode, false);
-  };
+    // If user already typed a name in the composer and tapped "Pick on Map", finish saving cleanly
+    if (memberDraft?.open && memberDraft.name.trim()) {
+      const prevFriends = [...friends];
+      const newName = memberDraft.name.trim();
+      const updated = [...friends, { name: newName, origin_station_id: station.id }];
+      setFriends(updated);
+      setMemberDraft(null);
+      setClickMode({ type: 'inspect' });
+      setErrorMessage(null);
+      setMapNotice({
+        message: `Added ${newName} at ${station.name}`,
+        undoFriends: prevFriends,
+      });
+      syncRoutesIfReady(updated, destinationId, nextUC, planningMode, false);
+      return;
+    }
 
-  const handleRenameAddedMember = (index: number, newName: string) => {
-    const updated = [...friends];
-    if (!updated[index]) return;
-    updated[index] = { ...updated[index], name: newName };
-    setFriends(updated);
-    syncRoutesIfReady(updated, destinationId, includeUnderConstruction, planningMode, false);
+    // Otherwise pre-fill station and open composer so user enters Name + confirms right there
+    setMemberDraft((prev) => ({
+      open: true,
+      name: '',
+      stationId: station.id,
+      seq: (prev?.seq || 0) + 1,
+    }));
+    setClickMode({ type: 'inspect' });
+    setErrorMessage(null);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setMobileTab('members');
+      setMobileSnap('full');
+    } else {
+      setDesktopGroupOpen(true);
+    }
   };
 
   const handleAssignFriendOrigin = (friendIndex: number, station: Station) => {
@@ -352,6 +353,7 @@ function App() {
     }
 
     setFriends(updated);
+    setClickMode({ type: 'inspect' });
     setErrorMessage(null);
     setMapNotice({
       message: `Moved ${friendName} to ${station.name}`,
@@ -372,6 +374,7 @@ function App() {
       setIncludeUnderConstruction(true);
     }
     setDestinationId(station.id);
+    setClickMode({ type: 'inspect' });
     setErrorMessage(null);
     setMapNotice({
       message: `Destination set to ${station.name}`,
@@ -380,21 +383,41 @@ function App() {
   };
 
   const handleFriendsChange = (updated: FriendInput[]) => {
+    let nextUC = includeUnderConstruction;
+    for (const f of updated) {
+      const st = stations.find((s) => s.id === f.origin_station_id);
+      if (st?.is_under_construction && !nextUC) {
+        nextUC = true;
+        setIncludeUnderConstruction(true);
+      }
+    }
     setFriends(updated);
-    syncRoutesIfReady(updated, destinationId, includeUnderConstruction, planningMode, false);
+    syncRoutesIfReady(updated, destinationId, nextUC, planningMode, false);
   };
 
-  const handleDestinationChange = (stationId: string) => {
+  const handleDestinationChange = (stationId: string): boolean => {
+    if (!stationId) {
+      setDestinationId('');
+      setErrorMessage(null);
+      syncRoutesIfReady(friends, '', includeUnderConstruction, planningMode, false);
+      return false;
+    }
     const conflict = friends.find((f) => f.origin_station_id === stationId);
     if (conflict) {
       setErrorMessage(
         `${conflict.name || 'A member'} already starts at ${stationNameById.get(stationId) || stationId}.`
       );
-      return;
+      return false;
+    }
+    const st = stations.find((s) => s.id === stationId);
+    const nextUC = st?.is_under_construction ? true : includeUnderConstruction;
+    if (st?.is_under_construction) {
+      setIncludeUnderConstruction(true);
     }
     setDestinationId(stationId);
     setErrorMessage(null);
-    syncRoutesIfReady(friends, stationId, includeUnderConstruction, planningMode, false);
+    syncRoutesIfReady(friends, stationId, nextUC, planningMode, false);
+    return true;
   };
 
   const handleToggleUnderConstruction = () => {
@@ -425,16 +448,17 @@ function App() {
   }
 
   return (
-    <div className="h-[100dvh] w-full bg-slate-50 flex flex-col overflow-hidden">
+    <div className="fixed inset-0 h-[100dvh] w-full bg-slate-50 flex flex-col overflow-hidden overscroll-none">
       {/* Compact Top App Header */}
-      <header className="h-12 sm:h-13 shrink-0 bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-2 z-30">
+      <header className="h-12 shrink-0 bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-2 z-30">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-xl shrink-0">🚇</span>
+          <span className="text-lg sm:text-xl shrink-0">🚇</span>
           <div className="min-w-0">
-            <h1 className="text-sm sm:text-base font-extrabold text-slate-900 truncate leading-tight">
-              Delhi-NCR Metro Meetup
+            <h1 className="text-[13px] sm:text-base font-extrabold text-slate-900 leading-tight whitespace-nowrap">
+              <span className="sm:hidden">Metro Meetup</span>
+              <span className="hidden sm:inline">Delhi-NCR Metro Meetup</span>
             </h1>
-            <p className="text-[10px] text-slate-500 hidden md:block truncate">
+            <p className="text-[10px] text-slate-500 hidden md:block">
               {stations.length} stations • En-route zero-U-turn convergence planner
             </p>
           </div>
@@ -531,11 +555,23 @@ function App() {
                   onPickFromMap={(index) =>
                     setClickMode(
                       clickMode.type === 'pick_origin' && clickMode.friendIndex === index
-                        ? { type: 'add_member' }
+                        ? { type: 'inspect' }
                         : { type: 'pick_origin', friendIndex: index }
                     )
                   }
                   onFocusStation={triggerFocusStation}
+                  draftTrigger={memberDraft}
+                  destinationId={destinationId}
+                  onPickNewMemberStationOnMap={(draftName) => {
+                    setMemberDraft((prev) => ({
+                      open: true,
+                      name: draftName,
+                      stationId: '',
+                      seq: (prev?.seq || 0) + 1,
+                    }));
+                    setClickMode({ type: 'add_member' });
+                  }}
+                  onDraftCancel={() => setMemberDraft(null)}
                 />
 
                 <DestinationSelect
@@ -546,7 +582,7 @@ function App() {
                   onPickFromMap={() =>
                     setClickMode(
                       clickMode.type === 'set_destination'
-                        ? { type: 'add_member' }
+                        ? { type: 'inspect' }
                         : { type: 'set_destination' }
                     )
                   }
@@ -668,22 +704,12 @@ function App() {
 
         {/* INTERACTIVE MAP VIEWPORT (Full screen behind bottom sheet on mobile, right canvas on desktop) */}
         <main className="flex-1 min-h-0 relative w-full h-full">
-          {/* Floating Map Action Toast with Inline Rename & Undo */}
+          {/* Floating Map Action Toast with Undo */}
           {mapNotice && (
             <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md bg-slate-900/95 backdrop-blur text-white px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-2 shadow-xl">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span className="font-semibold truncate">{mapNotice.message}</span>
-                {mapNotice.addedMemberIndex != null && friends[mapNotice.addedMemberIndex] && (
-                  <input
-                    type="text"
-                    value={friends[mapNotice.addedMemberIndex].name}
-                    onChange={(e) => handleRenameAddedMember(mapNotice.addedMemberIndex!, e.target.value)}
-                    placeholder="Name..."
-                    className="w-20 px-1.5 py-0.5 text-[11px] bg-slate-800 border border-slate-600 rounded text-white focus:outline-none focus:border-indigo-400"
-                    title="Rename newly added member"
-                  />
-                )}
+                <span className="font-semibold leading-snug">{mapNotice.message}</span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 {mapNotice.undoFriends && (
@@ -714,8 +740,8 @@ function App() {
 
           {/* Mobile inline error banner above map */}
           {errorMessage && (
-            <div className="lg:hidden absolute top-12 left-3 right-3 z-30 bg-red-600 text-white px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 shadow-lg">
-              <span className="truncate">{errorMessage}</span>
+            <div className="lg:hidden absolute top-12 left-3 right-3 z-30 bg-red-600 text-white px-3 py-2 rounded-xl text-xs font-semibold flex items-start justify-between gap-2 shadow-lg">
+              <span className="leading-snug">{errorMessage}</span>
               <button type="button" onClick={() => setErrorMessage(null)}>
                 <X className="w-4 h-4 shrink-0" />
               </button>
@@ -746,33 +772,130 @@ function App() {
           />
         </main>
 
+        {/* MOBILE FULL-SCREEN OVERLAY (Starts from TOP for Members & Destination so nothing hides behind keyboard) */}
+        {mobileSnap !== 'closed' && (mobileTab === 'members' || mobileTab === 'destination') && (
+          <section className="lg:hidden fixed inset-0 z-50 bg-white flex flex-col overflow-hidden">
+            <div className="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0 bg-white">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setMobileSnap('closed')}
+                  className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 shrink-0"
+                  aria-label="Back to map"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <span className="text-sm font-extrabold text-slate-900">
+                  {mobileTab === 'members'
+                    ? `Members (${friends.length})`
+                    : 'Choose Destination'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMobileSnap('closed')}
+                className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold shrink-0"
+              >
+                Done
+              </button>
+            </div>
+
+            {errorMessage && (
+              <div className="mx-3.5 mt-2.5 bg-red-50 border border-red-200 text-red-800 rounded-xl px-3 py-2 text-xs font-semibold flex items-start justify-between gap-2 shrink-0">
+                <span className="leading-snug">{errorMessage}</span>
+                <button type="button" onClick={() => setErrorMessage(null)}>
+                  <X className="w-4 h-4 shrink-0 text-red-500" />
+                </button>
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto overscroll-contain p-3.5 pb-10 space-y-3">
+              {mobileTab === 'members' && (
+                <FriendInputList
+                  friends={friends}
+                  stations={stations}
+                  onChange={handleFriendsChange}
+                  pickingFriendIndex={clickMode.type === 'pick_origin' ? clickMode.friendIndex : null}
+                  onPickFromMap={(index) => {
+                    setClickMode(
+                      clickMode.type === 'pick_origin' && clickMode.friendIndex === index
+                        ? { type: 'inspect' }
+                        : { type: 'pick_origin', friendIndex: index }
+                    );
+                    setMobileSnap('closed');
+                  }}
+                  onFocusStation={(id) => {
+                    triggerFocusStation(id);
+                    setMobileSnap('closed');
+                  }}
+                  draftTrigger={memberDraft}
+                  destinationId={destinationId}
+                  inlineStationPicker
+                  onPickNewMemberStationOnMap={(draftName) => {
+                    setMemberDraft((prev) => ({
+                      open: true,
+                      name: draftName,
+                      stationId: '',
+                      seq: (prev?.seq || 0) + 1,
+                    }));
+                    setClickMode({ type: 'add_member' });
+                    setMobileSnap('closed');
+                  }}
+                  onDraftCancel={() => setMemberDraft(null)}
+                />
+              )}
+
+              {mobileTab === 'destination' && (
+                <DestinationSelect
+                  stations={stations}
+                  value={destinationId}
+                  onChange={(stationId) => {
+                    const saved = handleDestinationChange(stationId);
+                    if (saved) {
+                      setMobileSnap('closed');
+                    }
+                  }}
+                  isPickingOnMap={clickMode.type === 'set_destination'}
+                  onPickFromMap={() => {
+                    setClickMode(
+                      clickMode.type === 'set_destination'
+                        ? { type: 'inspect' }
+                        : { type: 'set_destination' }
+                    );
+                    setMobileSnap('closed');
+                  }}
+                  onFocusStation={triggerFocusStation}
+                  inlinePicker
+                />
+              )}
+            </div>
+          </section>
+        )}
+
         {/* MOBILE-FIRST BOTTOM MENU (Closed by default to show full map; buttons open each panel) */}
         <section className="lg:hidden shrink-0 bg-white border-t border-slate-200 shadow-[0_-8px_30px_rgba(15,23,42,0.12)] z-30 flex flex-col">
-          {/* Expandable Drawer Content (Only mounted when user taps a bottom menu button) */}
-          {mobileSnap !== 'closed' && (
+          {/* Expandable Plan Bottom Drawer (Keeps Route Map visible above) */}
+          {mobileSnap !== 'closed' && mobileTab === 'plan' && (
             <div
               className={`flex flex-col border-b border-slate-200 transition-all duration-200 ${
-                mobileSnap === 'full' ? 'h-[66dvh]' : 'h-[43dvh]'
+                mobileSnap === 'full' ? 'h-[66dvh]' : 'h-[45dvh]'
               }`}
             >
               {/* Drawer Header */}
-              <div className="px-3 py-2 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0 bg-slate-50/70">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wider shrink-0">
-                    {mobileTab === 'members'
-                      ? `Members (${friends.length})`
-                      : mobileTab === 'destination'
-                      ? 'Destination'
-                      : 'Meetup Plan'}
+              <div className="px-3 py-2 border-b border-slate-100 flex items-start justify-between gap-2 shrink-0 bg-slate-50/70">
+                <div className="min-w-0 flex-1">
+                  <span className="text-[11px] font-extrabold text-slate-800 uppercase tracking-wider block">
+                    Meetup Plan
                   </span>
-                  {mobileTab === 'plan' && activeProgressivePlan && (
-                    <span className="text-[11px] font-semibold text-emerald-700 truncate">
-                      • {activeProgressivePlan.plan_title}
+                  {activeProgressivePlan && (
+                    <span className="text-xs font-bold text-emerald-700 leading-snug block">
+                      {activeProgressivePlan.plan_title}
                     </span>
                   )}
-                  {mobileTab === 'plan' && planningMode === 'single_hub' && selectedOption && (
-                    <span className="text-[11px] font-semibold text-indigo-700 truncate">
-                      • Via {selectedOption.meetup_station_name}
+                  {planningMode === 'single_hub' && selectedOption && (
+                    <span className="text-xs font-bold text-indigo-700 leading-snug block">
+                      Via {selectedOption.meetup_station_name}
                     </span>
                   )}
                 </div>
@@ -806,145 +929,105 @@ function App() {
                 </div>
               </div>
 
-              {/* Drawer Scrollable Panel Body */}
+              {/* Plan Body */}
               <div className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-3">
-                {mobileTab === 'members' && (
-                  <FriendInputList
-                    friends={friends}
-                    stations={stations}
-                    onChange={handleFriendsChange}
-                    pickingFriendIndex={clickMode.type === 'pick_origin' ? clickMode.friendIndex : null}
-                    onPickFromMap={(index) => {
-                      setClickMode(
-                        clickMode.type === 'pick_origin' && clickMode.friendIndex === index
-                          ? { type: 'add_member' }
-                          : { type: 'pick_origin', friendIndex: index }
-                      );
-                      setMobileSnap('closed');
-                    }}
-                    onFocusStation={(id) => {
-                      triggerFocusStation(id);
-                      setMobileSnap('closed');
-                    }}
-                  />
-                )}
+                {/* Strategy Switcher inside Plan Panel */}
+                <div className="bg-slate-100 p-1 rounded-xl grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleModeSwitch('progressive')}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
+                      planningMode === 'progressive'
+                        ? 'bg-white text-emerald-700 shadow-sm'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    <GitMerge className="w-3.5 h-3.5" />
+                    Join En-Route
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleModeSwitch('single_hub')}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
+                      planningMode === 'single_hub'
+                        ? 'bg-white text-indigo-700 shadow-sm'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    <Trophy className="w-3.5 h-3.5" />
+                    Single Hub ({options.length})
+                  </button>
+                </div>
 
-                {mobileTab === 'destination' && (
-                  <DestinationSelect
-                    stations={stations}
-                    value={destinationId}
-                    onChange={handleDestinationChange}
-                    isPickingOnMap={clickMode.type === 'set_destination'}
-                    onPickFromMap={() => {
-                      setClickMode(
-                        clickMode.type === 'set_destination'
-                          ? { type: 'add_member' }
-                          : { type: 'set_destination' }
-                      );
-                      setMobileSnap('closed');
-                    }}
-                    onFocusStation={(id) => {
-                      triggerFocusStation(id);
-                      setMobileSnap('closed');
-                    }}
-                  />
-                )}
-
-                {mobileTab === 'plan' && (
-                  <>
-                    {/* Strategy Switcher inside Plan Panel */}
-                    <div className="bg-slate-100 p-1 rounded-xl grid grid-cols-2 gap-1">
+                {!isReadyForRoutes ? (
+                  <div className="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-3.5 space-y-2.5 text-xs text-slate-600">
+                    <div className="font-bold text-slate-800">
+                      Complete setup to compute meetup routes:
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => handleModeSwitch('progressive')}
-                        className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
-                          planningMode === 'progressive'
-                            ? 'bg-white text-emerald-700 shadow-sm'
-                            : 'text-slate-600'
-                        }`}
+                        onClick={() => {
+                          setMobileTab('members');
+                          setMobileSnap('full');
+                        }}
+                        className="py-2 px-2.5 bg-indigo-600 text-white font-bold rounded-xl text-[11px] flex items-center justify-center gap-1"
                       >
-                        <GitMerge className="w-3.5 h-3.5" />
-                        Join En-Route
+                        <Users className="w-3.5 h-3.5" />
+                        Members ({validMemberCount}/2)
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleModeSwitch('single_hub')}
-                        className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
-                          planningMode === 'single_hub'
-                            ? 'bg-white text-indigo-700 shadow-sm'
-                            : 'text-slate-600'
-                        }`}
+                        onClick={() => {
+                          setMobileTab('destination');
+                          setMobileSnap('full');
+                        }}
+                        className="py-2 px-2.5 bg-emerald-600 text-white font-bold rounded-xl text-[11px] flex items-center justify-center gap-1"
                       >
-                        <Trophy className="w-3.5 h-3.5" />
-                        Single Hub ({options.length})
+                        <Flag className="w-3.5 h-3.5" />
+                        {destinationId ? 'Change Dest' : 'Pick Dest'}
                       </button>
                     </div>
-
-                    {!isReadyForRoutes ? (
-                      <div className="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-3.5 space-y-2.5 text-xs text-slate-600">
-                        <div className="font-bold text-slate-800">
-                          Complete setup to compute meetup routes:
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setMobileTab('members')}
-                            className="py-2 px-2.5 bg-indigo-600 text-white font-bold rounded-xl text-[11px] flex items-center justify-center gap-1"
-                          >
-                            <Users className="w-3.5 h-3.5" />
-                            Members ({validMemberCount}/2)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setMobileTab('destination')}
-                            className="py-2 px-2.5 bg-emerald-600 text-white font-bold rounded-xl text-[11px] flex items-center justify-center gap-1"
-                          >
-                            <Flag className="w-3.5 h-3.5" />
-                            {destinationId ? 'Change Dest' : 'Pick Dest'}
-                          </button>
-                        </div>
-                      </div>
-                    ) : planningMode === 'progressive' ? (
-                      <ProgressivePlanPanel
-                        plans={progressivePlans}
-                        selectedPlanIndex={selectedPlanIndex}
-                        onSelectPlan={(idx) => {
-                          setSelectedPlanIndex(idx);
-                          setFocusedFriendIndex(null);
-                          setFitTrigger((n) => n + 1);
-                        }}
+                  </div>
+                ) : planningMode === 'progressive' ? (
+                  <ProgressivePlanPanel
+                    plans={progressivePlans}
+                    selectedPlanIndex={selectedPlanIndex}
+                    onSelectPlan={(idx) => {
+                      setSelectedPlanIndex(idx);
+                      setFocusedFriendIndex(null);
+                      setFitTrigger((n) => n + 1);
+                    }}
+                    focusedFriendIndex={focusedFriendIndex}
+                    onFocusFriend={setFocusedFriendIndex}
+                    onFocusStation={(id) => {
+                      triggerFocusStation(id);
+                      setMobileSnap('peek');
+                    }}
+                    startTime={startTime}
+                    isLoading={isPlanningProgressive}
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {(selectedOption || isFetchingBreakdown || isAnalyzing) && (
+                      <MeetupDetailPanel
+                        breakdown={breakdown}
+                        isLoading={isFetchingBreakdown || isAnalyzing}
                         focusedFriendIndex={focusedFriendIndex}
                         onFocusFriend={setFocusedFriendIndex}
-                        onFocusStation={(id) => {
-                          triggerFocusStation(id);
-                          setMobileSnap('peek');
-                        }}
-                        startTime={startTime}
-                        isLoading={isPlanningProgressive}
+                        onFocusStation={triggerFocusStation}
                       />
-                    ) : (
-                      <div className="space-y-3">
-                        {(selectedOption || isFetchingBreakdown || isAnalyzing) && (
-                          <MeetupDetailPanel
-                            breakdown={breakdown}
-                            isLoading={isFetchingBreakdown || isAnalyzing}
-                            focusedFriendIndex={focusedFriendIndex}
-                            onFocusFriend={setFocusedFriendIndex}
-                            onFocusStation={triggerFocusStation}
-                          />
-                        )}
-                        {options.map((opt, i) => (
-                          <MeetupCard
-                            key={opt.meetup_station_id}
-                            option={opt}
-                            rank={i + 1}
-                            isSelected={selectedOption?.meetup_station_id === opt.meetup_station_id}
-                            onSelect={handleSelectOption}
-                          />
-                        ))}
-                      </div>
                     )}
-                  </>
+                    {options.map((opt, i) => (
+                      <MeetupCard
+                        key={opt.meetup_station_id}
+                        option={opt}
+                        rank={i + 1}
+                        isSelected={selectedOption?.meetup_station_id === opt.meetup_station_id}
+                        onSelect={handleSelectOption}
+                      />
+                    ))}
+                  </div>
                 )}
               </div>
             </div>
@@ -953,22 +1036,22 @@ function App() {
           {/* Always-Visible Compact Bottom Dock Bar */}
           <nav
             aria-label="Bottom actions"
-            className="grid grid-cols-3 gap-1.5 px-2.5 py-2 bg-white pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+            className="flex items-center gap-1.5 px-2.5 py-2 bg-white pb-[max(0.5rem,env(safe-area-inset-bottom))]"
           >
             <button
               type="button"
               onClick={() => toggleMobileTab('members')}
-              className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all border ${
+              className={`shrink-0 py-2 px-2.5 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all border whitespace-nowrap ${
                 mobileSnap !== 'closed' && mobileTab === 'members'
                   ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                   : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
               }`}
             >
-              <Users className="w-4 h-4 shrink-0" />
-              <span className="truncate">Members</span>
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span>Members</span>
               {friends.length > 0 && (
                 <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none ${
                     mobileSnap !== 'closed' && mobileTab === 'members'
                       ? 'bg-white/20 text-white'
                       : 'bg-indigo-100 text-indigo-700'
@@ -982,7 +1065,7 @@ function App() {
             <button
               type="button"
               onClick={() => toggleMobileTab('destination')}
-              className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all border ${
+              className={`flex-1 min-w-0 py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 transition-all border ${
                 mobileSnap !== 'closed' && mobileTab === 'destination'
                   ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                   : destinationId
@@ -990,7 +1073,7 @@ function App() {
                   : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
               }`}
             >
-              <Flag className="w-4 h-4 shrink-0" />
+              <Flag className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">
                 {destinationId ? destinationName : 'Destination'}
               </span>
@@ -999,7 +1082,7 @@ function App() {
             <button
               type="button"
               onClick={() => toggleMobileTab('plan')}
-              className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all border ${
+              className={`shrink-0 py-2 px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-all border whitespace-nowrap ${
                 mobileSnap !== 'closed' && mobileTab === 'plan'
                   ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
                   : isReadyForRoutes

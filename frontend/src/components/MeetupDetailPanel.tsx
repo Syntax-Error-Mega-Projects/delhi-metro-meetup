@@ -54,12 +54,12 @@ export const MeetupDetailPanel: React.FC<MeetupDetailPanelProps> = ({
             </button>
           )}
           <div className="min-w-0">
-            <h3 className="text-sm font-bold text-white truncate flex items-center gap-1.5">
-              <Navigation className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-              Hub: {breakdown?.meetup_station.name || 'Loading...'}
+            <h3 className="text-xs sm:text-sm font-bold text-white leading-snug flex items-start gap-1.5">
+              <Navigation className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
+              <span>Hub: {breakdown?.meetup_station.name || 'Loading...'}</span>
             </h3>
             {breakdown && (
-              <p className="text-[11px] text-slate-300 truncate">
+              <p className="text-[11px] text-slate-300 leading-snug">
                 Destination:{' '}
                 <span className="font-semibold text-emerald-400">
                   {breakdown.destination_station.name}
@@ -166,9 +166,9 @@ export const MeetupDetailPanel: React.FC<MeetupDetailPanelProps> = ({
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-500 truncate flex items-center gap-1">
+                          <div className="text-[11px] text-slate-500 leading-snug flex items-center gap-1 mt-0.5">
                             <MapPin className="w-3 h-3 shrink-0" />
-                            {friend.origin_station_name}
+                            <span>{friend.origin_station_name}</span>
                           </div>
                         </div>
                       </div>

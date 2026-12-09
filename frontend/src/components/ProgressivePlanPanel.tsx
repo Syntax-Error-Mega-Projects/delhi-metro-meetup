@@ -77,7 +77,7 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
                 key={idx}
                 type="button"
                 onClick={() => onSelectPlan(idx)}
-                className={`px-3 py-1.5 rounded-xl border text-left shrink-0 transition-all max-w-[260px] ${
+                className={`px-3 py-1.5 rounded-xl border text-left shrink-0 transition-all min-w-[205px] max-w-[265px] whitespace-normal ${
                   isSelected
                     ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
                     : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
@@ -92,7 +92,7 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
                     {plan.total_detour_min === 0 ? '0m detour' : `+${plan.total_detour_min.toFixed(0)}m`}
                   </span>
                 </div>
-                <div className="text-[11px] font-bold truncate mt-0.5">{plan.plan_title}</div>
+                <div className="text-[11px] font-bold leading-tight mt-0.5">{plan.plan_title}</div>
               </button>
             );
           })}
@@ -101,10 +101,10 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
 
       {/* Active Plan Header + Timeline */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-3.5 py-2.5 bg-slate-900 text-white flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-xs font-extrabold leading-snug truncate flex items-center gap-1.5">
-              <Route className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        <div className="px-3.5 py-2.5 bg-slate-900 text-white flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-[12px] sm:text-xs font-extrabold leading-snug flex items-start gap-1.5">
+              <Route className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
               <span>{activePlan.plan_title}</span>
             </div>
             <div className="text-[10px] text-slate-300 mt-0.5 flex items-center gap-2">
@@ -137,10 +137,10 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
             <div
               key={ev.step_number}
               onClick={() => onFocusStation(ev.station.id)}
-              className="flex items-center gap-2.5 p-2 rounded-xl bg-white border border-slate-100 hover:border-indigo-300 cursor-pointer transition-all"
+              className="flex items-start gap-2.5 p-2 rounded-xl bg-white border border-slate-100 hover:border-indigo-300 cursor-pointer transition-all"
             >
               <span
-                className={`w-5 h-5 rounded-full text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 ${
+                className={`w-5 h-5 rounded-full text-white text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5 ${
                   ev.event_type === 'ARRIVE'
                     ? 'bg-emerald-600'
                     : ev.event_type === 'JOIN'
@@ -151,8 +151,10 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
                 {ev.step_number}
               </span>
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-bold text-slate-900 truncate">{ev.description}</div>
-                <div className="text-[10px] text-slate-500 flex items-center gap-2">
+                <div className="text-[11.5px] sm:text-xs font-bold text-slate-900 leading-snug">
+                  {ev.description}
+                </div>
+                <div className="text-[10px] text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
                   <span>Together: {ev.combined_members.join(', ')}</span>
                   {ev.wait_spread_min > 0 && (
                     <span className="text-amber-700 font-semibold">
@@ -161,7 +163,7 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
                   )}
                 </div>
               </div>
-              <span className="text-[11px] font-extrabold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-lg shrink-0 inline-flex items-center gap-1">
+              <span className="text-[10.5px] sm:text-[11px] font-extrabold text-indigo-700 bg-indigo-50 px-1.5 sm:px-2 py-0.5 rounded-lg shrink-0 inline-flex items-center gap-1 whitespace-nowrap">
                 <Clock className="w-3 h-3" />
                 {formatClockOffset(startTime, ev.at_clock_min)}
               </span>
@@ -223,9 +225,10 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate flex items-center gap-1">
+                    <div className="text-[11px] text-slate-500 leading-snug flex flex-wrap items-center gap-x-1 mt-0.5">
                       <MapPin className="w-3 h-3 shrink-0" />
-                      {it.origin_station_name} → joins at{' '}
+                      <span>{it.origin_station_name}</span>
+                      <span>→ joins at</span>
                       <strong className="text-slate-700">{it.join_station_name}</strong>
                     </div>
                   </div>

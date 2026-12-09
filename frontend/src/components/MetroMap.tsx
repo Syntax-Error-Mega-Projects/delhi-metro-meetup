@@ -12,8 +12,6 @@ import { getFriendColor, getLineMetaByCodeOrName, LINE_CONFIG } from '../constan
 import { LineBadge } from './LineBadge';
 import {
   Compass,
-  Crosshair,
-  Eye,
   Flag,
   Layers,
   Navigation,
@@ -21,7 +19,6 @@ import {
   RotateCcw,
   Search,
   Sparkles,
-  UserPlus,
   X,
   ZoomIn,
   ZoomOut,
@@ -871,6 +868,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
   }, [applyViewBox, initPinchGesture]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    setSearchOpen(false);
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (pointersRef.current.size === 0) {
       gestureRef.current.moved = false;
@@ -925,76 +923,12 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
   return (
     <div className="relative w-full h-full bg-[#F8FAFC] overflow-hidden flex flex-col select-none">
-      {/* Compact Map Bar: Mode Pills + Search */}
-      <div className="bg-white/95 backdrop-blur border-b border-slate-200 px-2.5 sm:px-3 py-1.5 z-20 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              onChangeClickMode({ type: 'add_member' });
-              setInspectedStation(null);
-            }}
-            className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all whitespace-nowrap ${
-              clickMode.type === 'add_member'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>+ Member</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={friends.length === 0}
-            onClick={() => {
-              onChangeClickMode({ type: 'pick_origin', friendIndex: 0 });
-              setInspectedStation(null);
-            }}
-            className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none ${
-              clickMode.type === 'pick_origin'
-                ? 'bg-amber-500 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            <Crosshair className="w-3.5 h-3.5" />
-            <span>Move</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onChangeClickMode({ type: 'set_destination' });
-              setInspectedStation(null);
-            }}
-            className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all whitespace-nowrap ${
-              clickMode.type === 'set_destination'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            <Flag className="w-3.5 h-3.5" />
-            <span>Dest</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onChangeClickMode({ type: 'inspect' })}
-            className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all whitespace-nowrap ${
-              clickMode.type === 'inspect'
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>Info</span>
-          </button>
-        </div>
-
+      {/* Compact Map Bar: Search Only */}
+      <div className="bg-white/95 backdrop-blur border-b border-slate-200 px-2.5 sm:px-3 py-1.5 z-20 flex items-center justify-center">
         {/* Station Search */}
-        <div className="relative flex-1 min-w-[140px] max-w-xs">
+        <div className="relative w-full max-w-lg">
           <div className="relative flex items-center">
-            <Search className="w-3.5 h-3.5 absolute left-2 text-slate-400" />
+            <Search className="w-4 h-4 absolute left-3 text-slate-400" />
             <input
               type="text"
               value={searchTerm}
@@ -1003,8 +937,8 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                 setSearchTerm(e.target.value);
                 setSearchOpen(true);
               }}
-              placeholder="Find station..."
-              className="w-full pl-7 pr-6 py-1 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-indigo-500 text-slate-800"
+              placeholder="Search metro station..."
+              className="w-full pl-9 pr-8 py-1.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-indigo-500 text-slate-800"
             />
             {searchTerm && (
               <button
@@ -1013,9 +947,9 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                   setSearchTerm('');
                   setSearchOpen(false);
                 }}
-                className="absolute right-1.5 text-slate-400 hover:text-slate-600"
+                className="absolute right-2.5 text-slate-400 hover:text-slate-600"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             )}
           </div>
@@ -1043,8 +977,8 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                         style={{ backgroundColor: m.colorHex }}
                       />
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-800 truncate">{st.name}</div>
-                        <div className="text-[10px] text-slate-500 truncate">{st.line}</div>
+                        <div className="font-semibold text-slate-800 leading-snug">{st.name}</div>
+                        <div className="text-[10px] text-slate-500 leading-tight">{st.line}</div>
                       </div>
                     </div>
                   </button>
@@ -1055,25 +989,64 @@ export const MetroMap: React.FC<MetroMapProps> = ({
         </div>
       </div>
 
-      {/* Sub-strip when picking friend or toggling Ph-IV/V */}
+      {/* Contextual Pick-on-Map Banner (only visible when user tapped Pick on Map) */}
       {clickMode.type === 'pick_origin' && (
-        <div className="bg-amber-50 border-b border-amber-200 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar z-10">
-          <span className="text-[11px] font-bold text-amber-900 shrink-0">Tap station for:</span>
-          {friends.map((f, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => onChangeClickMode({ type: 'pick_origin', friendIndex: idx })}
-              className={`px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 shrink-0 ${
-                clickMode.friendIndex === idx
-                  ? 'bg-amber-600 text-white'
-                  : 'bg-white text-slate-700 border border-amber-200'
-              }`}
-            >
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: getFriendColor(idx) }} />
-              {f.name || `M${idx + 1}`}
-            </button>
-          ))}
+        <div className="bg-amber-50 border-b border-amber-200 px-3 py-1.5 flex items-center justify-between gap-2 z-10">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <span className="text-[11px] font-bold text-amber-900 shrink-0">Tap station for:</span>
+            {friends.map((f, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => onChangeClickMode({ type: 'pick_origin', friendIndex: idx })}
+                className={`px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 shrink-0 ${
+                  clickMode.friendIndex === idx
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-white text-slate-700 border border-amber-200'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: getFriendColor(idx) }} />
+                {f.name || `M${idx + 1}`}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => onChangeClickMode({ type: 'inspect' })}
+            className="text-[11px] font-bold text-amber-800 bg-white border border-amber-300 px-2 py-0.5 rounded-lg shrink-0"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {clickMode.type === 'set_destination' && (
+        <div className="bg-emerald-50 border-b border-emerald-200 px-3 py-1.5 flex items-center justify-between gap-2 z-10">
+          <span className="text-[11px] font-bold text-emerald-900">
+            Tap any station on map to set Destination
+          </span>
+          <button
+            type="button"
+            onClick={() => onChangeClickMode({ type: 'inspect' })}
+            className="text-[11px] font-bold text-emerald-800 bg-white border border-emerald-300 px-2 py-0.5 rounded-lg shrink-0"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {clickMode.type === 'add_member' && (
+        <div className="bg-indigo-50 border-b border-indigo-200 px-3 py-1.5 flex items-center justify-between gap-2 z-10">
+          <span className="text-[11px] font-bold text-indigo-900">
+            Tap any station on map for the new member
+          </span>
+          <button
+            type="button"
+            onClick={() => onChangeClickMode({ type: 'inspect' })}
+            className="text-[11px] font-bold text-indigo-800 bg-white border border-indigo-300 px-2 py-0.5 rounded-lg shrink-0"
+          >
+            Cancel
+          </button>
         </div>
       )}
 
@@ -1684,8 +1657,8 @@ export const MetroMap: React.FC<MetroMapProps> = ({
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <h4 className="font-extrabold text-sm text-slate-900 truncate flex items-center gap-1.5">
-                  {inspectedStation.name}
+                <h4 className="font-extrabold text-sm text-slate-900 leading-snug flex flex-wrap items-center gap-1.5">
+                  <span>{inspectedStation.name}</span>
                   {inspectedStation.is_under_construction && (
                     <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-semibold">
                       Ph-IV/V

@@ -10,6 +10,7 @@ interface DestinationSelectProps {
   isPickingOnMap: boolean;
   onPickFromMap: () => void;
   onFocusStation: (stationId: string) => void;
+  inlinePicker?: boolean;
   error?: string;
 }
 
@@ -30,6 +31,7 @@ export const DestinationSelect: React.FC<DestinationSelectProps> = ({
   isPickingOnMap,
   onPickFromMap,
   onFocusStation,
+  inlinePicker = false,
   error,
 }) => {
   const popularStations = POPULAR_IDS.map((id) => stations.find((s) => s.id === id)).filter(
@@ -65,14 +67,6 @@ export const DestinationSelect: React.FC<DestinationSelectProps> = ({
         </button>
       </div>
 
-      <StationSelect
-        stations={stations}
-        value={value}
-        onChange={handleSelect}
-        placeholder="Select or tap destination on map..."
-        error={error}
-      />
-
       {popularStations.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
           {popularStations.map((station) => {
@@ -94,6 +88,17 @@ export const DestinationSelect: React.FC<DestinationSelectProps> = ({
           })}
         </div>
       )}
+
+      <StationSelect
+        stations={stations}
+        value={value}
+        onChange={handleSelect}
+        placeholder="Search any metro station..."
+        inlineMode={inlinePicker}
+        autoFocusSearch={inlinePicker}
+        listMaxHeightClass="max-h-[45dvh]"
+        error={error}
+      />
     </div>
   );
 };
