@@ -121,7 +121,7 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
   return (
     <div ref={topRef} className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
           Members ({friends.length})
         </span>
         {!composerOpen && (
@@ -140,11 +140,11 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
       {composerOpen && (
         <form
           onSubmit={handleSaveDraft}
-          className="p-3 rounded-2xl border-2 border-indigo-200 bg-indigo-50/40 space-y-2.5"
+          className="p-3 rounded-2xl border-2 border-indigo-200 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/30 space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-extrabold text-indigo-900 flex items-center gap-1.5">
-              <UserPlus className="w-3.5 h-3.5 text-indigo-600" />
+            <span className="text-xs font-extrabold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+              <UserPlus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
               New Member Details
             </span>
             {friends.length > 0 && (
@@ -155,7 +155,7 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
                   setDraftError(null);
                   if (onDraftCancel) onDraftCancel();
                 }}
-                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
                 title="Cancel"
               >
                 <X className="w-4 h-4" />
@@ -164,7 +164,7 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">
+            <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
               Member Name
             </label>
             <input
@@ -177,20 +177,20 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
               }}
               placeholder={`Enter name (e.g. Member ${friends.length + 1})`}
               autoFocus
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 font-semibold focus:outline-none focus:border-indigo-500"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 placeholder:text-slate-400 font-semibold focus:outline-none focus:border-indigo-500"
             />
           </div>
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-[11px] font-bold text-slate-600">
+              <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
                 Starting Station
               </label>
               {onPickNewMemberStationOnMap && (
                 <button
                   type="button"
                   onClick={() => onPickNewMemberStationOnMap(draftName)}
-                  className="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 hover:border-indigo-400 text-[11px] font-bold text-indigo-700 flex items-center gap-1"
+                  className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 hover:border-indigo-400 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1"
                 >
                   <Crosshair className="w-3 h-3" />
                   Pick on Map
@@ -236,10 +236,10 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
           return (
             <div
               key={index}
-              className={`p-2 bg-slate-50/70 border rounded-xl transition-all space-y-1.5 ${
+              className={`p-2 bg-slate-50/70 dark:bg-slate-900 border rounded-xl transition-all space-y-1.5 ${
                 isPicking
-                  ? 'border-amber-400 ring-2 ring-amber-100 bg-amber-50/30'
-                  : 'border-slate-200'
+                  ? 'border-amber-400 ring-2 ring-amber-100 dark:ring-amber-900/40 bg-amber-50/30 dark:bg-amber-950/30'
+                  : 'border-slate-200 dark:border-slate-800'
               }`}
             >
               <div className="flex items-center gap-1.5">
@@ -255,8 +255,8 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
                   value={friend.name}
                   onChange={(e) => handleNameChange(index, e.target.value)}
                   placeholder={`Member ${index + 1}`}
-                  className={`flex-1 min-w-0 px-2 py-1 text-xs sm:text-sm bg-white border rounded-lg text-slate-800 font-semibold focus:outline-none focus:border-indigo-500 ${
-                    friendError?.name ? 'border-red-400' : 'border-slate-200'
+                  className={`flex-1 min-w-0 px-2 py-1 text-xs sm:text-sm bg-white dark:bg-slate-800 border rounded-lg text-slate-800 dark:text-slate-100 font-semibold focus:outline-none focus:border-indigo-500 ${
+                    friendError?.name ? 'border-red-400' : 'border-slate-200 dark:border-slate-700'
                   }`}
                 />
 
@@ -267,7 +267,7 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
                   className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all shrink-0 ${
                     isPicking
                       ? 'bg-amber-500 text-white'
-                      : 'bg-white border border-slate-200 text-slate-600 hover:border-indigo-300 hover:text-indigo-700'
+                      : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-200 hover:border-indigo-300 hover:text-indigo-700 dark:hover:text-indigo-400'
                   }`}
                 >
                   <Crosshair className="w-3 h-3" />
@@ -279,7 +279,7 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
                     type="button"
                     onClick={() => onFocusStation(friend.origin_station_id)}
                     title="Center map on this station"
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-white shrink-0"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-white dark:hover:bg-slate-800 shrink-0"
                   >
                     <LocateFixed className="w-3.5 h-3.5" />
                   </button>
@@ -289,7 +289,7 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
                   type="button"
                   onClick={() => handleRemoveFriend(index)}
                   title="Remove member"
-                  className="p-1.5 rounded-lg shrink-0 text-slate-400 hover:text-red-600 hover:bg-red-50"
+                  className="p-1.5 rounded-lg shrink-0 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -311,7 +311,7 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
         <button
           type="button"
           onClick={handleOpenComposer}
-          className="w-full py-2.5 px-3 border border-dashed border-indigo-300 rounded-xl text-indigo-600 font-bold text-xs sm:text-sm bg-indigo-50/40 hover:bg-indigo-50 transition-all flex items-center justify-center gap-1.5"
+          className="w-full py-2.5 px-3 border border-dashed border-indigo-300 dark:border-indigo-700 rounded-xl text-indigo-600 dark:text-indigo-400 font-bold text-xs sm:text-sm bg-indigo-50/40 dark:bg-indigo-950/30 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 transition-all flex items-center justify-center gap-1.5"
         >
           <Plus className="w-4 h-4" />
           Add Another Member

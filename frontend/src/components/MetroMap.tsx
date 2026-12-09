@@ -2,8 +2,6 @@ import React, { useMemo, useRef, useState, useEffect, useCallback } from 'react'
 import {
   FriendInput,
   MapClickMode,
-  MeetupBreakdownResponse,
-  MeetupOption,
   ProgressivePlan,
   Station,
   TrackSegment,
@@ -14,7 +12,6 @@ import {
   Compass,
   Flag,
   Layers,
-  Navigation,
   Plus,
   RotateCcw,
   Search,
@@ -29,21 +26,17 @@ interface MetroMapProps {
   edges: TrackSegment[];
   friends: FriendInput[];
   destinationId: string;
-  options: MeetupOption[];
-  selectedOption: MeetupOption | null;
-  breakdown: MeetupBreakdownResponse | null;
   activeProgressivePlan: ProgressivePlan | null;
   focusedFriendIndex: number | null;
   clickMode: MapClickMode;
   includeUnderConstruction: boolean;
+  darkMode?: boolean;
   focusTarget: { id: string; seq: number } | null;
   fitTrigger: number;
   onChangeClickMode: (mode: MapClickMode) => void;
   onAddMemberAtStation: (station: Station) => void;
   onAssignFriendOrigin: (friendIndex: number, station: Station) => void;
   onSetDestination: (station: Station) => void;
-  onSelectMeetupOption: (option: MeetupOption) => void;
-  onInspectMeetupAtStation: (station: Station) => void;
   onToggleUnderConstruction: () => void;
 }
 
@@ -190,21 +183,17 @@ export const MetroMap: React.FC<MetroMapProps> = ({
   edges,
   friends,
   destinationId,
-  options,
-  selectedOption,
-  breakdown,
   activeProgressivePlan,
   focusedFriendIndex,
   clickMode,
   includeUnderConstruction,
+  darkMode = false,
   focusTarget,
   fitTrigger,
   onChangeClickMode,
   onAddMemberAtStation,
   onAssignFriendOrigin,
   onSetDestination,
-  onSelectMeetupOption,
-  onInspectMeetupAtStation,
   onToggleUnderConstruction,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -339,19 +328,9 @@ export const MetroMap: React.FC<MetroMapProps> = ({
     }
     const dest = stationById.get(destinationId);
     if (dest?.map_x != null && dest?.map_y != null) pts.push({ x: dest.map_x, y: dest.map_y });
-    for (const opt of options) {
-      const s = stationById.get(opt.meetup_station_id);
-      if (s?.map_x != null && s?.map_y != null) pts.push({ x: s.map_x, y: s.map_y });
-    }
     if (activeProgressivePlan) {
       for (const leg of activeProgressivePlan.route_legs) {
         for (const ps of leg.path_stations) {
-          if (ps.map_x != null && ps.map_y != null) pts.push({ x: ps.map_x, y: ps.map_y });
-        }
-      }
-    } else if (breakdown) {
-      for (const fb of breakdown.friends_breakdown) {
-        for (const ps of [...fb.leg1.path_stations, ...fb.leg2.path_stations]) {
           if (ps.map_x != null && ps.map_y != null) pts.push({ x: ps.map_x, y: ps.map_y });
         }
       }
@@ -363,7 +342,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
     fitBounds(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), 170);
-  }, [friends, destinationId, options, breakdown, activeProgressivePlan, stationById, fitBounds, resetFullView]);
+  }, [friends, destinationId, activeProgressivePlan, stationById, fitBounds, resetFullView]);
 
   useEffect(() => {
     if (fitTrigger > 0) {
@@ -469,189 +448,103 @@ export const MetroMap: React.FC<MetroMapProps> = ({
       strokeWidth: number;
     }> = [];
 
-    if (activeProgressivePlan) {
-      activeStationIds.add(activeProgressivePlan.destination_station.id);
+    if (!activeProgressivePlan) return null;
 
-      activeProgressivePlan.merge_events.forEach((ev) => {
-        activeStationIds.add(ev.station.id);
-        mergeStepByStationId.set(ev.station.id, {
-          stepNumber: ev.step_number,
-          label: ev.description,
-          eventType: ev.event_type,
-        });
+    activeStationIds.add(activeProgressivePlan.destination_station.id);
+
+    activeProgressivePlan.merge_events.forEach((ev) => {
+      activeStationIds.add(ev.station.id);
+      mergeStepByStationId.set(ev.station.id, {
+        stepNumber: ev.step_number,
+        label: ev.description,
+        eventType: ev.event_type,
       });
-
-      if (focusedFriendIndex !== null) {
-        const it = activeProgressivePlan.person_itineraries.find(
-          (p) => p.friend_index === focusedFriendIndex
-        );
-        if (it) {
-          const color = getFriendColor(it.friend_index);
-          it.interchanges.forEach((ic) => transferStationNames.add(ic.toLowerCase()));
-          const rawPts: Array<{ x: number; y: number }> = [];
-          it.full_path_stations.forEach((st) => {
-            activeStationIds.add(st.id);
-            stationColors.set(st.id, [color]);
-            const full = stationById.get(st.id) || st;
-            if (full.map_x != null && full.map_y != null) rawPts.push({ x: full.map_x, y: full.map_y });
-          });
-          if (rawPts.length >= 2) {
-            const pMid = rawPts[Math.floor(rawPts.length / 2)];
-            leg1Paths.push({
-              friendIndex: it.friend_index,
-              key: `focus-${it.friend_index}`,
-              color,
-              pointsStr: rawPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '),
-              arrows: computeFlowArrows(rawPts, 5),
-              callout: pMid
-                ? { x: pMid.x, y: pMid.y - 18, label: `${it.friend_name} • ${it.total_ride_time_min.toFixed(0)}m` }
-                : null,
-              strokeWidth: 6.5,
-            });
-          }
-        }
-      } else {
-        activeProgressivePlan.person_itineraries.forEach((it) => {
-          it.interchanges.forEach((ic) => transferStationNames.add(ic.toLowerCase()));
-        });
-
-        activeProgressivePlan.route_legs.forEach((leg, legIdx) => {
-          const rawPts: Array<{ x: number; y: number }> = [];
-          leg.path_stations.forEach((st) => {
-            activeStationIds.add(st.id);
-            const cols = stationColors.get(st.id) || [];
-            leg.member_indices.forEach((mi) => {
-              const c = getFriendColor(mi);
-              if (!cols.includes(c)) cols.push(c);
-            });
-            stationColors.set(st.id, cols);
-            if (leg.member_indices.length === activeProgressivePlan.person_itineraries.length) {
-              leg2StationIds.add(st.id);
-            }
-            const full = stationById.get(st.id) || st;
-            if (full.map_x != null && full.map_y != null) rawPts.push({ x: full.map_x, y: full.map_y });
-          });
-
-          if (rawPts.length < 2) return;
-
-          const mCount = leg.member_indices.length;
-          leg.member_indices.forEach((mi, posInLeg) => {
-            const shift = mCount > 1 ? (posInLeg - (mCount - 1) / 2) * 4.4 : 0;
-            const shiftedPts = buildOffsetPolyline(rawPts, shift);
-            const isFirstInLeg = posInLeg === 0;
-            const midIdx = Math.floor(shiftedPts.length / 2);
-            const pMid = shiftedPts[midIdx];
-            const callLabel =
-              mCount === 1
-                ? `${leg.member_names[0]} • ${leg.travel_time_min.toFixed(0)}m`
-                : `${leg.member_names.join('+')} • ${leg.travel_time_min.toFixed(0)}m`;
-
-            leg1Paths.push({
-              friendIndex: mi,
-              key: `prog-${legIdx}-${mi}`,
-              color: getFriendColor(mi),
-              pointsStr: shiftedPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '),
-              arrows: isFirstInLeg ? computeFlowArrows(shiftedPts, 3) : [],
-              callout:
-                isFirstInLeg && pMid && leg.travel_time_min >= 4
-                  ? {
-                      x: pMid.x,
-                      y: pMid.y - 18 - (legIdx % 2) * 16,
-                      label: callLabel,
-                    }
-                  : null,
-              strokeWidth: mCount > 1 ? 4.4 : 5.5,
-            });
-          });
-        });
-      }
-
-      return {
-        activeStationIds,
-        stationColors,
-        leg2StationIds,
-        transferStationNames,
-        mergeStepByStationId,
-        leg1Paths,
-        leg2PointsStr: '',
-        leg2Arrows: [] as Array<{ x: number; y: number; angleDeg: number }>,
-        leg2Callout: null as { x: number; y: number; label: string } | null,
-      };
-    }
-
-    if (!breakdown) return null;
-
-    activeStationIds.add(breakdown.meetup_station.id);
-    activeStationIds.add(breakdown.destination_station.id);
-
-    const totalFriends = breakdown.friends_breakdown.length;
-
-    breakdown.friends_breakdown.forEach((fb, idx) => {
-      if (focusedFriendIndex !== null && focusedFriendIndex !== idx) return;
-      const color = getFriendColor(idx);
-      const rawPts: Array<{ x: number; y: number }> = [];
-
-      fb.leg1.interchanges.forEach((ic) => transferStationNames.add(ic.toLowerCase()));
-
-      fb.leg1.path_stations.forEach((st) => {
-        activeStationIds.add(st.id);
-        const cols = stationColors.get(st.id) || [];
-        if (!cols.includes(color)) cols.push(color);
-        stationColors.set(st.id, cols);
-
-        const full = stationById.get(st.id) || st;
-        if (full.map_x != null && full.map_y != null) {
-          rawPts.push({ x: full.map_x, y: full.map_y });
-        }
-      });
-
-      const shift = totalFriends > 1 ? (idx - (totalFriends - 1) / 2) * 4.2 : 0;
-      const shiftedPts = buildOffsetPolyline(rawPts, shift);
-
-      if (shiftedPts.length >= 2) {
-        const midIdx = Math.floor(shiftedPts.length / 2);
-        const pMid = shiftedPts[midIdx];
-        leg1Paths.push({
-          friendIndex: idx,
-          key: `leg1-${idx}`,
-          color,
-          pointsStr: shiftedPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '),
-          arrows: computeFlowArrows(shiftedPts, 4),
-          callout: pMid
-            ? {
-                x: pMid.x,
-                y: pMid.y - 18 - (idx % 2) * 15,
-                label: `${fb.friend_name} • ${fb.leg1.travel_time_min.toFixed(0)}m`,
-              }
-            : null,
-          strokeWidth: 5.5,
-        });
-      }
     });
 
-    const leg2RawPts: Array<{ x: number; y: number }> = [];
-    const sampleLeg2 = breakdown.friends_breakdown[0]?.leg2;
-    if (sampleLeg2) {
-      sampleLeg2.interchanges.forEach((ic) => transferStationNames.add(ic.toLowerCase()));
-      sampleLeg2.path_stations.forEach((st) => {
-        activeStationIds.add(st.id);
-        leg2StationIds.add(st.id);
-        const full = stationById.get(st.id) || st;
-        if (full.map_x != null && full.map_y != null) {
-          leg2RawPts.push({ x: full.map_x, y: full.map_y });
+    if (focusedFriendIndex !== null) {
+      const it = activeProgressivePlan.person_itineraries.find(
+        (p) => p.friend_index === focusedFriendIndex
+      );
+      if (it) {
+        const color = getFriendColor(it.friend_index);
+        it.interchanges.forEach((ic) => transferStationNames.add(ic.toLowerCase()));
+        const rawPts: Array<{ x: number; y: number }> = [];
+        it.full_path_stations.forEach((st) => {
+          activeStationIds.add(st.id);
+          stationColors.set(st.id, [color]);
+          const full = stationById.get(st.id) || st;
+          if (full.map_x != null && full.map_y != null) rawPts.push({ x: full.map_x, y: full.map_y });
+        });
+        if (rawPts.length >= 2) {
+          const pMid = rawPts[Math.floor(rawPts.length / 2)];
+          leg1Paths.push({
+            friendIndex: it.friend_index,
+            key: `focus-${it.friend_index}`,
+            color,
+            pointsStr: rawPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '),
+            arrows: computeFlowArrows(rawPts, 5),
+            callout: pMid
+              ? { x: pMid.x, y: pMid.y - 18, label: `${it.friend_name} • ${it.total_ride_time_min.toFixed(0)}m` }
+              : null,
+            strokeWidth: 6.5,
+          });
         }
+      }
+    } else {
+      activeProgressivePlan.person_itineraries.forEach((it) => {
+        it.interchanges.forEach((ic) => transferStationNames.add(ic.toLowerCase()));
+      });
+
+      activeProgressivePlan.route_legs.forEach((leg, legIdx) => {
+        const rawPts: Array<{ x: number; y: number }> = [];
+        leg.path_stations.forEach((st) => {
+          activeStationIds.add(st.id);
+          const cols = stationColors.get(st.id) || [];
+          leg.member_indices.forEach((mi) => {
+            const c = getFriendColor(mi);
+            if (!cols.includes(c)) cols.push(c);
+          });
+          stationColors.set(st.id, cols);
+          if (leg.member_indices.length === activeProgressivePlan.person_itineraries.length) {
+            leg2StationIds.add(st.id);
+          }
+          const full = stationById.get(st.id) || st;
+          if (full.map_x != null && full.map_y != null) rawPts.push({ x: full.map_x, y: full.map_y });
+        });
+
+        if (rawPts.length < 2) return;
+
+        const mCount = leg.member_indices.length;
+        leg.member_indices.forEach((mi, posInLeg) => {
+          const shift = mCount > 1 ? (posInLeg - (mCount - 1) / 2) * 4.4 : 0;
+          const shiftedPts = buildOffsetPolyline(rawPts, shift);
+          const isFirstInLeg = posInLeg === 0;
+          const midIdx = Math.floor(shiftedPts.length / 2);
+          const pMid = shiftedPts[midIdx];
+          const callLabel =
+            mCount === 1
+              ? `${leg.member_names[0]} • ${leg.travel_time_min.toFixed(0)}m`
+              : `${leg.member_names.join('+')} • ${leg.travel_time_min.toFixed(0)}m`;
+
+          leg1Paths.push({
+            friendIndex: mi,
+            key: `prog-${legIdx}-${mi}`,
+            color: getFriendColor(mi),
+            pointsStr: shiftedPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '),
+            arrows: isFirstInLeg ? computeFlowArrows(shiftedPts, 3) : [],
+            callout:
+              isFirstInLeg && pMid && leg.travel_time_min >= 4
+                ? {
+                    x: pMid.x,
+                    y: pMid.y - 18 - (legIdx % 2) * 16,
+                    label: callLabel,
+                  }
+                : null,
+            strokeWidth: mCount > 1 ? 4.4 : 5.5,
+          });
+        });
       });
     }
-
-    const leg2Mid = leg2RawPts.length >= 2 ? leg2RawPts[Math.floor(leg2RawPts.length / 2)] : null;
-    const leg2Callout =
-      leg2Mid && sampleLeg2 && sampleLeg2.travel_time_min > 0
-        ? {
-            x: leg2Mid.x,
-            y: leg2Mid.y + 18,
-            label: `Together • ${sampleLeg2.travel_time_min.toFixed(0)}m`,
-          }
-        : null;
 
     return {
       activeStationIds,
@@ -660,11 +553,8 @@ export const MetroMap: React.FC<MetroMapProps> = ({
       transferStationNames,
       mergeStepByStationId,
       leg1Paths,
-      leg2PointsStr: leg2RawPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' '),
-      leg2Arrows: computeFlowArrows(leg2RawPts, 3),
-      leg2Callout,
     };
-  }, [activeProgressivePlan, breakdown, focusedFriendIndex, stationById]);
+  }, [activeProgressivePlan, focusedFriendIndex, stationById]);
 
   const friendsByStation = useMemo(() => {
     const map = new Map<string, Array<{ friend: FriendInput; index: number; color: string }>>();
@@ -676,14 +566,6 @@ export const MetroMap: React.FC<MetroMapProps> = ({
     });
     return map;
   }, [friends]);
-
-  const optionByStationId = useMemo(() => {
-    const map = new Map<string, { option: MeetupOption; rank: number }>();
-    options.forEach((opt, i) => {
-      map.set(opt.meetup_station_id, { option: opt, rank: i + 1 });
-    });
-    return map;
-  }, [options]);
 
   const zoomScale = MAP_W / viewBox.w;
 
@@ -921,10 +803,16 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
   const fontSize = Math.max(7.0, Math.min(10.5, 11.4 / Math.pow(zoomScale, 0.25)));
 
+  const mapBg = darkMode ? '#0B1120' : '#F9FBFD';
+  const mapViewportClass = darkMode ? 'bg-[#0B1120]' : 'bg-[#F7FAFC]';
+  const mapHalo = darkMode ? '#0B1120' : '#FFFFFF';
+  const riverColor = darkMode ? '#172554' : '#CBEAFB';
+  const riverLabelColor = darkMode ? '#3B82F6' : '#60A5FA';
+
   return (
-    <div className="relative w-full h-full bg-[#F8FAFC] overflow-hidden flex flex-col select-none">
+    <div className="relative w-full h-full bg-[#F8FAFC] dark:bg-slate-950 overflow-hidden flex flex-col select-none">
       {/* Compact Map Bar: Search Only */}
-      <div className="bg-white/95 backdrop-blur border-b border-slate-200 px-2.5 sm:px-3 py-1.5 z-20 flex items-center justify-center">
+      <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-3 py-1.5 z-20 flex items-center justify-center">
         {/* Station Search */}
         <div className="relative w-full max-w-lg">
           <div className="relative flex items-center">
@@ -938,7 +826,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                 setSearchOpen(true);
               }}
               placeholder="Search metro station..."
-              className="w-full pl-9 pr-8 py-1.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-indigo-500 text-slate-800"
+              className="w-full pl-9 pr-8 py-1.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
             />
             {searchTerm && (
               <button
@@ -947,7 +835,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                   setSearchTerm('');
                   setSearchOpen(false);
                 }}
-                className="absolute right-2.5 text-slate-400 hover:text-slate-600"
+                className="absolute right-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -955,7 +843,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
           </div>
 
           {searchOpen && searchResults.length > 0 && (
-            <div className="fixed sm:absolute right-3 left-3 sm:left-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-60 overflow-y-auto z-50 divide-y divide-slate-100">
+            <div className="fixed sm:absolute right-3 left-3 sm:left-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl max-h-60 overflow-y-auto z-50 divide-y divide-slate-100 dark:divide-slate-800">
               {searchResults.map((st) => {
                 const m = getLineMetaByCodeOrName(st.line_code);
                 return (
@@ -969,7 +857,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                       setSearchOpen(false);
                       setSearchTerm('');
                     }}
-                    className="w-full text-left px-3 py-2 hover:bg-indigo-50 flex items-center justify-between gap-2 text-xs"
+                    className="w-full text-left px-3 py-2 hover:bg-indigo-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-xs"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <span
@@ -977,8 +865,8 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                         style={{ backgroundColor: m.colorHex }}
                       />
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-800 leading-snug">{st.name}</div>
-                        <div className="text-[10px] text-slate-500 leading-tight">{st.line}</div>
+                        <div className="font-semibold text-slate-800 dark:text-slate-100 leading-snug">{st.name}</div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">{st.line}</div>
                       </div>
                     </div>
                   </button>
@@ -991,9 +879,9 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
       {/* Contextual Pick-on-Map Banner (only visible when user tapped Pick on Map) */}
       {clickMode.type === 'pick_origin' && (
-        <div className="bg-amber-50 border-b border-amber-200 px-3 py-1.5 flex items-center justify-between gap-2 z-10">
+        <div className="bg-amber-50 dark:bg-amber-950/80 border-b border-amber-200 dark:border-amber-800 px-3 py-1.5 flex items-center justify-between gap-2 z-10">
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            <span className="text-[11px] font-bold text-amber-900 shrink-0">Tap station for:</span>
+            <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200 shrink-0">Tap station for:</span>
             {friends.map((f, idx) => (
               <button
                 key={idx}
@@ -1002,7 +890,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                 className={`px-2 py-0.5 rounded-full text-[11px] font-bold flex items-center gap-1 shrink-0 ${
                   clickMode.friendIndex === idx
                     ? 'bg-amber-600 text-white'
-                    : 'bg-white text-slate-700 border border-amber-200'
+                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-amber-200 dark:border-amber-700'
                 }`}
               >
                 <span className="w-2 h-2 rounded-full" style={{ backgroundColor: getFriendColor(idx) }} />
@@ -1013,7 +901,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
           <button
             type="button"
             onClick={() => onChangeClickMode({ type: 'inspect' })}
-            className="text-[11px] font-bold text-amber-800 bg-white border border-amber-300 px-2 py-0.5 rounded-lg shrink-0"
+            className="text-[11px] font-bold text-amber-800 dark:text-amber-200 bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 px-2 py-0.5 rounded-lg shrink-0"
           >
             Cancel
           </button>
@@ -1021,14 +909,14 @@ export const MetroMap: React.FC<MetroMapProps> = ({
       )}
 
       {clickMode.type === 'set_destination' && (
-        <div className="bg-emerald-50 border-b border-emerald-200 px-3 py-1.5 flex items-center justify-between gap-2 z-10">
-          <span className="text-[11px] font-bold text-emerald-900">
+        <div className="bg-emerald-50 dark:bg-emerald-950/80 border-b border-emerald-200 dark:border-emerald-800 px-3 py-1.5 flex items-center justify-between gap-2 z-10">
+          <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
             Tap any station on map to set Destination
           </span>
           <button
             type="button"
             onClick={() => onChangeClickMode({ type: 'inspect' })}
-            className="text-[11px] font-bold text-emerald-800 bg-white border border-emerald-300 px-2 py-0.5 rounded-lg shrink-0"
+            className="text-[11px] font-bold text-emerald-800 dark:text-emerald-200 bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 px-2 py-0.5 rounded-lg shrink-0"
           >
             Cancel
           </button>
@@ -1036,14 +924,14 @@ export const MetroMap: React.FC<MetroMapProps> = ({
       )}
 
       {clickMode.type === 'add_member' && (
-        <div className="bg-indigo-50 border-b border-indigo-200 px-3 py-1.5 flex items-center justify-between gap-2 z-10">
-          <span className="text-[11px] font-bold text-indigo-900">
+        <div className="bg-indigo-50 dark:bg-indigo-950/80 border-b border-indigo-200 dark:border-indigo-800 px-3 py-1.5 flex items-center justify-between gap-2 z-10">
+          <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200">
             Tap any station on map for the new member
           </span>
           <button
             type="button"
             onClick={() => onChangeClickMode({ type: 'inspect' })}
-            className="text-[11px] font-bold text-indigo-800 bg-white border border-indigo-300 px-2 py-0.5 rounded-lg shrink-0"
+            className="text-[11px] font-bold text-indigo-800 dark:text-indigo-200 bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-700 px-2 py-0.5 rounded-lg shrink-0"
           >
             Cancel
           </button>
@@ -1054,7 +942,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
       <div
         ref={containerRef}
         onPointerDown={handlePointerDown}
-        className="relative flex-1 w-full overflow-hidden cursor-grab active:cursor-grabbing bg-[#F7FAFC] touch-none"
+        className={`relative flex-1 w-full overflow-hidden cursor-grab active:cursor-grabbing touch-none ${mapViewportClass}`}
         style={{ touchAction: 'none' }}
       >
         <svg
@@ -1072,11 +960,11 @@ export const MetroMap: React.FC<MetroMapProps> = ({
             </filter>
           </defs>
 
-          <rect x="0" y="0" width={MAP_W} height={MAP_H} fill="#F9FBFD" />
-          <text x="80" y="95" fontSize="34" fontWeight="900" fill="#CBD5E1" letterSpacing="2">
+          <rect x="0" y="0" width={MAP_W} height={MAP_H} fill={mapBg} />
+          <text x="80" y="95" fontSize="34" fontWeight="900" fill={darkMode ? '#1E293B' : '#CBD5E1'} letterSpacing="2">
             METRO NETWORK IN DELHI-NCR
           </text>
-          <text x="80" y="126" fontSize="15" fontWeight="700" fill="#94A3B8">
+          <text x="80" y="126" fontSize="15" fontWeight="700" fill={darkMode ? '#475569' : '#94A3B8'}>
             SOLID: OPERATIONAL • DASHED: PH-IV / PH-V(A) • TAP ANY STATION
           </text>
 
@@ -1084,7 +972,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
           <path
             d="M 1515 -30 C 1495 360, 1465 560, 1495 790 C 1525 980, 1555 1110, 1575 1290 C 1605 1470, 1710 1650, 1875 2150"
             fill="none"
-            stroke="#CBEAFB"
+            stroke={riverColor}
             strokeWidth="44"
             strokeLinecap="round"
             opacity={activeRouteData ? 0.35 : 0.85}
@@ -1094,7 +982,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
             y="945"
             fontSize="13"
             fontWeight="700"
-            fill="#60A5FA"
+            fill={riverLabelColor}
             transform="rotate(78 1552 945)"
             letterSpacing="4"
           >
@@ -1102,7 +990,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
           </text>
 
           {/* Base Metro Track Segments */}
-          <g opacity={activeRouteData ? 0.16 : 1}>
+          <g opacity={activeRouteData ? (darkMode ? 0.22 : 0.16) : 1}>
             {renderedEdges.map(({ edge, x1, y1, x2, y2, colorHex, lineCode, isWalkway }, idx) => {
               const isDimmedByLegend = highlightedLine !== null && highlightedLine !== lineCode;
               const isDimmedUC = Boolean(edge.is_under_construction) && !includeUnderConstruction;
@@ -1114,7 +1002,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                       y1={y1}
                       x2={x2}
                       y2={y2}
-                      stroke="#1E293B"
+                      stroke={darkMode ? '#E2E8F0' : '#1E293B'}
                       strokeWidth={10}
                       strokeLinecap="round"
                     />
@@ -1123,7 +1011,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                       y1={y1}
                       x2={x2}
                       y2={y2}
-                      stroke="#FFFFFF"
+                      stroke={darkMode ? '#0F172A' : '#FFFFFF'}
                       strokeWidth={4}
                       strokeDasharray="4 4"
                       strokeLinecap="round"
@@ -1151,49 +1039,6 @@ export const MetroMap: React.FC<MetroMapProps> = ({
           {/* Active Route Breakdown Polylines */}
           {activeRouteData && (
             <g>
-              {activeRouteData.leg2PointsStr && (
-                <>
-                  <polyline
-                    points={activeRouteData.leg2PointsStr}
-                    fill="none"
-                    stroke="#10B981"
-                    strokeWidth={14}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    opacity={0.25}
-                    filter="url(#route-glow)"
-                  />
-                  <polyline
-                    points={activeRouteData.leg2PointsStr}
-                    fill="none"
-                    stroke="#047857"
-                    strokeWidth={7.5}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <polyline
-                    points={activeRouteData.leg2PointsStr}
-                    fill="none"
-                    stroke="#A7F3D0"
-                    strokeWidth={3.5}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeDasharray="10 8"
-                    className="route-flow-anim"
-                  />
-                  {activeRouteData.leg2Arrows.map((ar, idx) => (
-                    <g key={`l2-arr-${idx}`} transform={`translate(${ar.x}, ${ar.y}) rotate(${ar.angleDeg})`}>
-                      <polygon
-                        points="-6,-5 7,0 -6,5 -3,0"
-                        fill="#FFFFFF"
-                        stroke="#065F46"
-                        strokeWidth={1.5}
-                      />
-                    </g>
-                  ))}
-                </>
-              )}
-
               {activeRouteData.leg1Paths.map((lp) => (
                 <g key={lp.key}>
                   <polyline
@@ -1246,10 +1091,6 @@ export const MetroMap: React.FC<MetroMapProps> = ({
               const meta = getLineMetaByCodeOrName(st.line_code);
               const friendPins = friendsByStation.get(st.id);
               const isDest = destinationId === st.id;
-              const meetupRankInfo = optionByStationId.get(st.id);
-              const isSelectedMeetup =
-                selectedOption?.meetup_station_id === st.id ||
-                breakdown?.meetup_station.id === st.id;
               const isHovered = hoveredStation?.id === st.id;
               const isInspected = inspectedStation?.id === st.id;
               const isActiveInRoute = activeRouteData?.activeStationIds.has(st.id) ?? false;
@@ -1263,8 +1104,6 @@ export const MetroMap: React.FC<MetroMapProps> = ({
               const isImportant =
                 Boolean(friendPins) ||
                 isDest ||
-                Boolean(meetupRankInfo) ||
-                isSelectedMeetup ||
                 Boolean(mergeStep) ||
                 isHovered ||
                 isInspected ||
@@ -1279,8 +1118,10 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                 zoomScale >= 2.15;
 
               const baseOpacity = activeRouteData
-                ? isActiveInRoute || friendPins || isDest || meetupRankInfo
+                ? isActiveInRoute || friendPins || isDest
                   ? 1
+                  : darkMode
+                  ? 0.25
                   : 0.22
                 : highlightedLine
                 ? st.line_code === highlightedLine || st.line.toUpperCase().includes(highlightedLine)
@@ -1342,13 +1183,23 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
                   {st.is_interchange ? (
                     <>
-                      <circle r={radius} fill="#FFFFFF" stroke="#0F172A" strokeWidth={2.5} />
+                      <circle
+                        r={radius}
+                        fill={darkMode ? '#0F172A' : '#FFFFFF'}
+                        stroke={darkMode ? '#E2E8F0' : '#0F172A'}
+                        strokeWidth={2.5}
+                      />
                       <circle r={radius - 3.2} fill={meta.colorHex} />
                     </>
                   ) : st.is_under_construction ? (
-                    <circle r={radius} fill="#FFFFFF" stroke={meta.colorHex} strokeWidth={2.2} />
+                    <circle
+                      r={radius}
+                      fill={darkMode ? '#0F172A' : '#FFFFFF'}
+                      stroke={meta.colorHex}
+                      strokeWidth={2.2}
+                    />
                   ) : (
-                    <circle r={radius} fill={meta.colorHex} stroke="#FFFFFF" strokeWidth={1.6} />
+                    <circle r={radius} fill={meta.colorHex} stroke={mapHalo} strokeWidth={1.6} />
                   )}
 
                   {showLabel && (
@@ -1358,18 +1209,24 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                       textAnchor={labelPos.anchor}
                       fontSize={st.is_interchange || isImportant ? fontSize + 1.0 : fontSize}
                       fontWeight={
-                        st.is_interchange || isDest || friendPins || isSelectedMeetup || isActiveInRoute
+                        st.is_interchange || isDest || friendPins || isActiveInRoute
                           ? 800
                           : 600
                       }
                       fill={
                         isHovered || isInspected
-                          ? '#312E81'
+                          ? darkMode
+                            ? '#A5B4FC'
+                            : '#312E81'
                           : isTransferStop
-                          ? '#B45309'
+                          ? darkMode
+                            ? '#FBBF24'
+                            : '#B45309'
+                          : darkMode
+                          ? '#E2E8F0'
                           : '#0F172A'
                       }
-                      stroke="#FFFFFF"
+                      stroke={mapHalo}
                       strokeWidth={3.5}
                       paintOrder="stroke"
                       style={{ pointerEvents: 'none' }}
@@ -1404,40 +1261,9 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
                   {mergeStep && !isDest && (
                     <g transform="translate(-14, 13)" style={{ pointerEvents: 'none' }}>
-                      <circle r={9.5} fill="#0F172A" stroke="#FFFFFF" strokeWidth={2} />
+                      <circle r={9.5} fill={darkMode ? '#4F46E5' : '#0F172A'} stroke="#FFFFFF" strokeWidth={2} />
                       <text y={3} textAnchor="middle" fontSize="9.5" fontWeight="900" fill="#FFFFFF">
                         {mergeStep.stepNumber}
-                      </text>
-                    </g>
-                  )}
-
-                  {!activeProgressivePlan && meetupRankInfo && (
-                    <g
-                      transform={`translate(15, ${friendPins || isDest ? -24 : -14})`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectMeetupOption(meetupRankInfo.option);
-                      }}
-                      className="cursor-pointer"
-                    >
-                      <rect
-                        x={-13}
-                        y={-10}
-                        width={26}
-                        height={18}
-                        rx={9}
-                        fill={
-                          isSelectedMeetup
-                            ? '#4F46E5'
-                            : meetupRankInfo.rank === 1
-                            ? '#059669'
-                            : '#1E293B'
-                        }
-                        stroke="#FFFFFF"
-                        strokeWidth={2}
-                      />
-                      <text y={2.5} textAnchor="middle" fontSize="9.5" fontWeight="900" fill="#FFFFFF">
-                        #{meetupRankInfo.rank}
                       </text>
                     </g>
                   )}
@@ -1461,7 +1287,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                       height={17}
                       rx={8.5}
                       fill={lp.color}
-                      stroke="#FFFFFF"
+                      stroke={mapHalo}
                       strokeWidth={2}
                     />
                     <text y={2.5} textAnchor="middle" fontSize="9" fontWeight="800" fill="#FFFFFF">
@@ -1470,39 +1296,21 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                   </g>
                 );
               })}
-
-              {activeRouteData.leg2Callout && (
-                <g transform={`translate(${activeRouteData.leg2Callout.x}, ${activeRouteData.leg2Callout.y})`}>
-                  <rect
-                    x={-54}
-                    y={-9}
-                    width={108}
-                    height={18}
-                    rx={9}
-                    fill="#047857"
-                    stroke="#FFFFFF"
-                    strokeWidth={2}
-                  />
-                  <text y={3} textAnchor="middle" fontSize="9" fontWeight="900" fill="#FFFFFF">
-                    {activeRouteData.leg2Callout.label}
-                  </text>
-                </g>
-              )}
             </g>
           )}
         </svg>
 
-        {/* Bottom-Left Compact Map Controls */}
+        {/* Bottom-Left Compact Map Controls (items-start + w-fit so zoom box wraps icons tightly) */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="absolute bottom-3 left-2.5 flex flex-col gap-1.5 z-20"
+          className="absolute bottom-3 left-2.5 flex flex-col items-start gap-1.5 z-20"
         >
-          <div className="bg-white/95 backdrop-blur border border-slate-200 rounded-xl shadow-md p-1 flex flex-col gap-0.5">
+          <div className="w-fit bg-white/95 dark:bg-slate-900/95 backdrop-blur border border-slate-200 dark:border-slate-700 rounded-xl shadow-md p-1 flex flex-col gap-0.5">
             <button
               type="button"
               onClick={() => zoomBy(0.75)}
               title="Zoom In"
-              className="p-1.5 sm:p-2 hover:bg-slate-100 rounded-lg text-slate-700"
+              className="p-1.5 sm:p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-700 dark:text-slate-200"
             >
               <ZoomIn className="w-4 h-4" />
             </button>
@@ -1510,7 +1318,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
               type="button"
               onClick={() => zoomBy(1.33)}
               title="Zoom Out"
-              className="p-1.5 sm:p-2 hover:bg-slate-100 rounded-lg text-slate-700"
+              className="p-1.5 sm:p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-700 dark:text-slate-200"
             >
               <ZoomOut className="w-4 h-4" />
             </button>
@@ -1518,7 +1326,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
               type="button"
               onClick={fitActiveSelection}
               title="Fit Group & Routes"
-              className="p-1.5 sm:p-2 hover:bg-indigo-50 rounded-lg text-indigo-600"
+              className="p-1.5 sm:p-2 hover:bg-indigo-50 dark:hover:bg-indigo-950 rounded-lg text-indigo-600 dark:text-indigo-400"
             >
               <Compass className="w-4 h-4" />
             </button>
@@ -1526,7 +1334,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
               type="button"
               onClick={resetFullView}
               title="Full Delhi-NCR Map"
-              className="p-1.5 sm:p-2 hover:bg-slate-100 rounded-lg text-slate-700"
+              className="p-1.5 sm:p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-700 dark:text-slate-200"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -1537,8 +1345,8 @@ export const MetroMap: React.FC<MetroMapProps> = ({
             onClick={() => setShowAllLabels((prev) => (prev === 'auto' ? 'all' : 'auto'))}
             className={`px-2 py-1 rounded-lg text-[10px] font-bold shadow border transition-all ${
               showAllLabels === 'all'
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white/95 text-slate-700 border-slate-200'
+                ? 'bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-500'
+                : 'bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
             }`}
           >
             {showAllLabels === 'all' ? 'Labels: All' : 'Labels: Auto'}
@@ -1556,7 +1364,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
             className={`px-2 py-1.5 rounded-xl text-[11px] font-bold shadow border transition-all ${
               includeUnderConstruction
                 ? 'bg-amber-500 text-white border-amber-500'
-                : 'bg-white/95 text-slate-600 border-slate-200 hover:bg-slate-50'
+                : 'bg-white/95 dark:bg-slate-900/95 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
             }`}
             title="Include Phase IV/V under-construction corridors in routing"
           >
@@ -1568,8 +1376,8 @@ export const MetroMap: React.FC<MetroMapProps> = ({
             onClick={() => setShowLegend((v) => !v)}
             className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold shadow border flex items-center gap-1 transition-all ${
               showLegend
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white/95 text-slate-700 border-slate-200 hover:bg-slate-50'
+                ? 'bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-500'
+                : 'bg-white/95 dark:bg-slate-900/95 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
@@ -1582,17 +1390,17 @@ export const MetroMap: React.FC<MetroMapProps> = ({
           <div
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            className="absolute top-12 right-2.5 w-60 bg-white/95 backdrop-blur border border-slate-200 rounded-2xl shadow-xl p-3 z-30 space-y-2"
+            className="absolute top-12 right-2.5 w-60 bg-white/95 dark:bg-slate-900/95 backdrop-blur border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-3 z-30 space-y-2"
           >
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-extrabold text-slate-800 uppercase tracking-wider">
+              <span className="text-[11px] font-extrabold text-slate-800 dark:text-slate-100 uppercase tracking-wider">
                 Lines Key
               </span>
               {highlightedLine && (
                 <button
                   type="button"
                   onClick={() => setHighlightedLine(null)}
-                  className="text-[11px] font-bold text-indigo-600 hover:underline"
+                  className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
                 >
                   Show All
                 </button>
@@ -1609,8 +1417,8 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                     onClick={() => setHighlightedLine(isActive ? null : code)}
                     className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-semibold text-left transition-all border ${
                       isActive
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        ? 'bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-500'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                     }`}
                   >
                     <span
@@ -1622,12 +1430,12 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                 );
               })}
             </div>
-            <div className="pt-1.5 border-t border-slate-100 text-[10px] text-slate-500 space-y-0.5">
+            <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-500 dark:text-slate-400 space-y-0.5">
               <div className="flex items-center gap-2">
-                <span className="w-4 h-0.5 bg-slate-700 inline-block" /> Operational
+                <span className="w-4 h-0.5 bg-slate-700 dark:bg-slate-300 inline-block" /> Operational
               </div>
               <div className="flex items-center gap-2">
-                <span className="w-4 border-t-2 border-dashed border-slate-700 inline-block" /> Under Construction
+                <span className="w-4 border-t-2 border-dashed border-slate-700 dark:border-slate-300 inline-block" /> Under Construction
               </div>
             </div>
           </div>
@@ -1635,16 +1443,16 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
         {/* Hovered Station Tooltip */}
         {hoveredStation && !inspectedStation && (
-          <div className="hidden sm:block absolute top-2.5 left-2.5 max-w-xs bg-white/95 backdrop-blur border border-slate-200 rounded-xl shadow-lg px-3 py-2 z-20 pointer-events-none">
+          <div className="hidden sm:block absolute top-2.5 left-2.5 max-w-xs bg-white/95 dark:bg-slate-900/95 backdrop-blur border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg px-3 py-2 z-20 pointer-events-none">
             <div className="flex items-center gap-2">
-              <span className="font-bold text-xs text-slate-900">{hoveredStation.name}</span>
+              <span className="font-bold text-xs text-slate-900 dark:text-slate-100">{hoveredStation.name}</span>
               {hoveredStation.is_interchange && (
-                <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-bold">
+                <span className="text-[10px] bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 px-1.5 py-0.5 rounded font-bold">
                   Hub
                 </span>
               )}
             </div>
-            <div className="text-[10px] text-slate-500 mt-0.5">{hoveredStation.line}</div>
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">{hoveredStation.line}</div>
           </div>
         )}
 
@@ -1653,14 +1461,14 @@ export const MetroMap: React.FC<MetroMapProps> = ({
           <div
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
-            className="absolute bottom-3 right-2.5 left-14 sm:left-auto sm:w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 z-30 space-y-2.5"
+            className="absolute bottom-3 right-2.5 left-14 sm:left-auto sm:w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-3 z-30 space-y-2.5"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <h4 className="font-extrabold text-sm text-slate-900 leading-snug flex flex-wrap items-center gap-1.5">
+                <h4 className="font-extrabold text-sm text-slate-900 dark:text-slate-100 leading-snug flex flex-wrap items-center gap-1.5">
                   <span>{inspectedStation.name}</span>
                   {inspectedStation.is_under_construction && (
-                    <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded font-semibold">
+                    <span className="text-[10px] bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 px-1.5 py-0.5 rounded font-semibold">
                       Ph-IV/V
                     </span>
                   )}
@@ -1674,7 +1482,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
               <button
                 type="button"
                 onClick={() => setInspectedStation(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 shrink-0"
+                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1711,7 +1519,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                 <select
                   value={Math.min(assignFriendTarget, Math.max(friends.length - 1, 0))}
                   onChange={(e) => setAssignFriendTarget(Number(e.target.value))}
-                  className="flex-1 text-xs border border-slate-200 rounded-lg px-2 py-1.5 bg-slate-50 text-slate-700 font-medium"
+                  className="flex-1 text-xs border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium"
                 >
                   {friends.map((f, idx) => (
                     <option key={idx} value={idx}>
@@ -1732,27 +1540,14 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                 </button>
               </div>
             )}
-
-            <button
-              type="button"
-              disabled={!destinationId || friends.filter((f) => f.origin_station_id).length < 2}
-              onClick={() => {
-                onInspectMeetupAtStation(inspectedStation);
-                setInspectedStation(null);
-              }}
-              className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
-            >
-              <Navigation className="w-3.5 h-3.5" />
-              Test Meetup Hub Here
-            </button>
           </div>
         )}
 
         {/* Member Color Key Strip when no inspected popover */}
         {!inspectedStation && (friends.length > 0 || destinationId) && (
-          <div className="hidden sm:flex absolute bottom-3 right-3 items-center gap-2 bg-white/90 backdrop-blur border border-slate-200 rounded-xl px-2.5 py-1 shadow-sm text-[11px] pointer-events-none z-10">
+          <div className="hidden sm:flex absolute bottom-3 right-3 items-center gap-2 bg-white/90 dark:bg-slate-900/90 backdrop-blur border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1 shadow-sm text-[11px] pointer-events-none z-10">
             {friends.slice(0, 5).map((f, idx) => (
-              <span key={idx} className="inline-flex items-center gap-1 font-semibold text-slate-700">
+              <span key={idx} className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
                 <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: getFriendColor(idx) }} />
                 {f.name || `M${idx + 1}`}
               </span>
@@ -1760,8 +1555,8 @@ export const MetroMap: React.FC<MetroMapProps> = ({
             {friends.length > 5 && <span className="text-slate-400">+{friends.length - 5}</span>}
             {destinationId && (
               <>
-                {friends.length > 0 && <span className="text-slate-300">|</span>}
-                <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                {friends.length > 0 && <span className="text-slate-300 dark:text-slate-600">|</span>}
+                <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400">
                   <Sparkles className="w-3 h-3" /> Dest
                 </span>
               </>
