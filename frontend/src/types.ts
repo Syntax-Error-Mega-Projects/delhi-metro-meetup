@@ -174,3 +174,77 @@ export interface ProgressivePlan {
   score: number;
 }
 
+export interface UserProfile {
+  id: number;
+  name: string;
+  email: string;
+  phone: string;
+  home_station_id: string;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: UserProfile;
+}
+
+export interface RegisterRequest {
+  name: string;
+  email: string;
+  password: string;
+  phone?: string;
+  home_station_id?: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface UpdateProfileRequest {
+  name?: string;
+  email?: string;
+  phone?: string;
+  home_station_id?: string;
+  current_password?: string;
+  new_password?: string;
+}
+
+export interface SavedMemberItem {
+  id: number;
+  member_name: string;
+  station_id: string;
+  station_name: string;
+  last_used_at: string;
+}
+
+export interface SearchHistoryFriend {
+  name: string;
+  origin_station_id: string;
+  origin_station_name?: string;
+}
+
+export interface SearchHistoryItem {
+  id: number;
+  friends: SearchHistoryFriend[];
+  destination_station_id: string;
+  destination_station_name: string;
+  plan_title: string;
+  total_detour_min: number;
+  created_at: string;
+}
+
+export interface SearchHistoryCreate {
+  friends: SearchHistoryFriend[];
+  destination_station_id: string;
+  destination_station_name?: string;
+  plan_title?: string;
+  total_detour_min?: number;
+}
+
+export interface SearchHistoryCreateResponse {
+  history_item: SearchHistoryItem;
+  saved_members: SavedMemberItem[];
+}
+

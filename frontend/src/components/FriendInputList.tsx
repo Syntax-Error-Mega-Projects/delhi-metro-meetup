@@ -1,8 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FriendInput, Station } from '../types';
+import { FriendInput, SavedMemberItem, Station, UserProfile } from '../types';
 import { StationSelect } from './StationSelect';
 import { getFriendColor } from '../constants/lines';
-import { Check, Crosshair, LocateFixed, Plus, Trash2, UserPlus, X } from 'lucide-react';
+import {
+  Check,
+  Crosshair,
+  History,
+  LocateFixed,
+  LogIn,
+  Plus,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
 
 export interface MemberDraft {
   open: boolean;
@@ -23,6 +33,11 @@ interface FriendInputListProps {
   onDraftCancel?: () => void;
   inlineStationPicker?: boolean;
   destinationId?: string;
+  currentUser?: UserProfile | null;
+  savedMembers?: SavedMemberItem[];
+  onDeleteSavedMember?: (memberId: number) => void;
+  onMemberSaved?: (memberName: string, stationId: string) => void;
+  onOpenAuth?: () => void;
   errors?: Record<number, { name?: string; origin?: string }>;
 }
 
@@ -38,6 +53,11 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
   onDraftCancel,
   inlineStationPicker = false,
   destinationId = '',
+  currentUser = null,
+  savedMembers = [],
+  onDeleteSavedMember,
+  onMemberSaved,
+  onOpenAuth,
   errors = {},
 }) => {
   const [composerOpen, setComposerOpen] = useState<boolean>(friends.length === 0);
@@ -103,12 +123,48 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
     }
     const updated = [...friends, { name: trimmedName, origin_station_id: draftStationId }];
     onChange(updated);
+    if (onMemberSaved) {
+      onMemberSaved(trimmedName, draftStationId);
+    }
     setDraftName('');
     setDraftStationId('');
     setDraftError(null);
     setComposerOpen(false);
     if (onDraftCancel) onDraftCancel();
   };
+
+  const handleQuickAddMember = (memberName: string, stationId: string) => {
+    if (!stationId || (destinationId && stationId === destinationId)) {
+      setDraftError(
+        `${memberName}'s station matches the Destination. Pick a different starting station or change Destination.`
+      );
+      return;
+    }
+    const alreadyPresent = friends.some(
+      (f) => f.name.trim().toLowerCase() === memberName.trim().toLowerCase() && f.origin_station_id === stationId
+    );
+    if (alreadyPresent) return;
+
+    const updated = [...friends, { name: memberName.trim(), origin_station_id: stationId }];
+    onChange(updated);
+    if (onMemberSaved) {
+      onMemberSaved(memberName.trim(), stationId);
+    }
+    setComposerOpen(false);
+    setDraftError(null);
+  };
+
+  const homeStationName = currentUser?.home_station_id
+    ? stations.find((s) => s.id === currentUser.home_station_id)?.name || ''
+    : '';
+  const isSelfAlreadyAdded = Boolean(
+    currentUser?.home_station_id &&
+      friends.some(
+        (f) =>
+          f.name.trim().toLowerCase() === currentUser.name.trim().toLowerCase() &&
+          f.origin_station_id === currentUser.home_station_id
+      )
+  );
 
   const handleRemoveFriend = (index: number) => {
     const updated = friends.filter((_, i) => i !== index);
@@ -316,6 +372,109 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
           <Plus className="w-4 h-4" />
           Add Another Member
         </button>
+      )}
+
+      {/* Previous Members Section */}
+      {currentUser ? (
+        (savedMembers.length > 0 || (currentUser.home_station_id && homeStationName)) && (
+          <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1">
+                <History className="w-3.5 h-3.5 text-indigo-500" />
+                Previous Members
+              </span>
+              <span className="text-[10px] text-slate-400">Tap to add</span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {currentUser.home_station_id && homeStationName && !isSelfAlreadyAdded && (
+                <button
+                  type="button"
+                  onClick={() => handleQuickAddMember(currentUser.name, currentUser.home_station_id)}
+                  className="px-2.5 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 hover:border-emerald-400 text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 transition-all"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>{currentUser.name}</span>
+                  <span className="text-[10px] font-medium opacity-80">({homeStationName})</span>
+                </button>
+              )}
+
+              {savedMembers.map((m) => {
+                const isAdded = friends.some(
+                  (f) =>
+                    f.name.trim().toLowerCase() === m.member_name.trim().toLowerCase() &&
+                    f.origin_station_id === m.station_id
+                );
+                const isDestConflict = Boolean(destinationId && m.station_id === destinationId);
+
+                return (
+                  <div
+                    key={m.id}
+                    className={`inline-flex items-center rounded-xl border text-xs transition-all overflow-hidden ${
+                      isAdded
+                        ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-300'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      disabled={isAdded || isDestConflict}
+                      onClick={() => handleQuickAddMember(m.member_name, m.station_id)}
+                      className="px-2.5 py-1.5 flex items-center gap-1.5 text-left disabled:opacity-70"
+                      title={
+                        isDestConflict
+                          ? 'Station matches current Destination'
+                          : isAdded
+                          ? 'Already in current group'
+                          : `Add ${m.member_name} from ${m.station_name}`
+                      }
+                    >
+                      {isAdded ? (
+                        <Check className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      ) : (
+                        <Plus className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                      )}
+                      <span className="font-bold">{m.member_name}</span>
+                      <span className="text-[10.5px] text-slate-400 dark:text-slate-400">
+                        • {m.station_name}
+                      </span>
+                    </button>
+
+                    {onDeleteSavedMember && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSavedMember(m.id)}
+                        className="pr-2 pl-1 py-1.5 text-slate-300 dark:text-slate-600 hover:text-red-500 dark:hover:text-red-400"
+                        title={`Remove ${m.member_name} from previous members`}
+                        aria-label={`Remove ${m.member_name}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )
+      ) : (
+        onOpenAuth && (
+          <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800">
+            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Sign in to save &amp; reuse <strong>Previous Members</strong>
+              </span>
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1 shrink-0"
+              >
+                <LogIn className="w-3 h-3" />
+                Login
+              </button>
+            </div>
+          </div>
+        )
       )}
     </div>
   );

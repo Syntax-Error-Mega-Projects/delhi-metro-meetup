@@ -175,3 +175,88 @@ class ProgressivePlan(BaseModel):
     total_arrival_clock_min: float
     score: float
 
+
+# =============================================================================
+# Authentication, Profile, Previous Members & Search History Models
+# =============================================================================
+
+
+class RegisterRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+    phone: str = ""
+    home_station_id: str = ""
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UserProfile(BaseModel):
+    id: int
+    name: str
+    email: str
+    phone: str = ""
+    home_station_id: str = ""
+    created_at: str
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserProfile
+
+
+class UpdateProfileRequest(BaseModel):
+    name: Optional[str] = None
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    home_station_id: Optional[str] = None
+    current_password: Optional[str] = None
+    new_password: Optional[str] = None
+
+
+class SavedMemberRequest(BaseModel):
+    member_name: str
+    station_id: str
+
+
+class SavedMemberItem(BaseModel):
+    id: int
+    member_name: str
+    station_id: str
+    station_name: str = ""
+    last_used_at: str
+
+
+class SearchHistoryFriend(BaseModel):
+    name: str
+    origin_station_id: str
+    origin_station_name: str = ""
+
+
+class SearchHistoryCreate(BaseModel):
+    friends: List[SearchHistoryFriend]
+    destination_station_id: str
+    destination_station_name: str = ""
+    plan_title: str = ""
+    total_detour_min: float = 0.0
+
+
+class SearchHistoryItem(BaseModel):
+    id: int
+    friends: List[SearchHistoryFriend]
+    destination_station_id: str
+    destination_station_name: str
+    plan_title: str = ""
+    total_detour_min: float = 0.0
+    created_at: str
+
+
+class SearchHistoryCreateResponse(BaseModel):
+    history_item: SearchHistoryItem
+    saved_members: List[SavedMemberItem]
+
+

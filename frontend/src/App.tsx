@@ -5,12 +5,18 @@ import {
   ProgressivePlan,
   FriendInput,
   MapClickMode,
+  UserProfile,
+  SearchHistoryItem,
+  SavedMemberItem,
+  AuthResponse,
 } from './types';
 import * as api from './services/api';
 import { FriendInputList, MemberDraft } from './components/FriendInputList';
 import { DestinationSelect } from './components/DestinationSelect';
 import { ProgressivePlanPanel } from './components/ProgressivePlanPanel';
 import { MetroMap } from './components/MetroMap';
+import { AuthModal } from './components/AuthModal';
+import { ProfileModal } from './components/ProfileModal';
 import { getFriendColor } from './constants/lines';
 import { getDefaultStartTime } from './utils/time';
 import {
@@ -22,6 +28,7 @@ import {
   Download,
   Flag,
   Loader2,
+  LogIn,
   Map as MapIcon,
   MapPin,
   Moon,
@@ -150,7 +157,16 @@ function App() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [focusedFriendIndex, setFocusedFriendIndex] = useState<number | null>(null);
 
+  // Auth, Profile, History & Previous Members State
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>([]);
+  const [savedMembers, setSavedMembers] = useState<SavedMemberItem[]>([]);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+
   const requestSeqRef = useRef(0);
+  const currentUserRef = useRef<UserProfile | null>(null);
+  currentUserRef.current = currentUser;
 
   const stationNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -158,12 +174,16 @@ function App() {
     return m;
   }, [stations]);
 
+  const stationNameByIdRef = useRef<Map<string, string>>(stationNameById);
+  stationNameByIdRef.current = stationNameById;
+
   const runPlanner = useCallback(
     async (
       targetFriends: FriendInput[],
       targetDestId: string,
       includeUC: boolean,
-      shouldFitMap: boolean
+      shouldFitMap: boolean,
+      skipHistorySave = false
     ) => {
       const seq = ++requestSeqRef.current;
       setErrorMessage(null);
@@ -182,6 +202,35 @@ function App() {
         setSelectedPlanIndex(0);
         if (shouldFitMap) {
           setFitTrigger((n) => n + 1);
+        }
+
+        // Persist search history & previous members when logged in
+        if (!skipHistorySave && currentUserRef.current && plans.length > 0) {
+          const topPlan = plans[0];
+          const namesMap = stationNameByIdRef.current;
+          api
+            .recordSearchHistory({
+              friends: targetFriends.map((f) => ({
+                name: f.name,
+                origin_station_id: f.origin_station_id,
+                origin_station_name: namesMap.get(f.origin_station_id) || f.origin_station_id,
+              })),
+              destination_station_id: targetDestId,
+              destination_station_name:
+                topPlan.destination_station?.name || namesMap.get(targetDestId) || targetDestId,
+              plan_title: topPlan.plan_title,
+              total_detour_min: topPlan.total_detour_min,
+            })
+            .then((savedRes) => {
+              setSavedMembers(savedRes.saved_members);
+              setSearchHistory((prev) => {
+                const filtered = prev.filter((item) => item.id !== savedRes.history_item.id);
+                return [savedRes.history_item, ...filtered];
+              });
+            })
+            .catch(() => {
+              // Background history sync should never disrupt routing
+            });
         }
       } catch (err: any) {
         if (seq !== requestSeqRef.current) return;
@@ -218,12 +267,33 @@ function App() {
     [runPlanner]
   );
 
+  const loadUserWorkspaceData = useCallback(async () => {
+    try {
+      const [me, hist, mems] = await Promise.all([
+        api.fetchCurrentUser(),
+        api.fetchSearchHistory(),
+        api.fetchSavedMembers(),
+      ]);
+      setCurrentUser(me);
+      setSearchHistory(hist);
+      setSavedMembers(mems);
+    } catch {
+      api.logoutUser();
+      setCurrentUser(null);
+      setSearchHistory([]);
+      setSavedMembers([]);
+    }
+  }, []);
+
   useEffect(() => {
     async function init() {
       try {
         const [s, e] = await Promise.all([api.fetchStations(), api.fetchEdges()]);
         setStations(s);
         setEdges(e);
+        if (api.getStoredAuthToken()) {
+          await loadUserWorkspaceData();
+        }
       } catch (err) {
         console.error('Failed to init:', err);
         setErrorMessage('Could not load metro network from API. Please verify backend is running.');
@@ -233,6 +303,85 @@ function App() {
     }
     init();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAuthSuccess = async (res: AuthResponse) => {
+    setCurrentUser(res.user);
+    setAuthModalOpen(false);
+    setMapNotice({ message: `Signed in as ${res.user.name}` });
+    try {
+      const [hist, mems] = await Promise.all([api.fetchSearchHistory(), api.fetchSavedMembers()]);
+      setSearchHistory(hist);
+      setSavedMembers(mems);
+    } catch {
+      // Fresh accounts start empty cleanly
+    }
+  };
+
+  const handleLogout = () => {
+    api.logoutUser();
+    setCurrentUser(null);
+    setSearchHistory([]);
+    setSavedMembers([]);
+    setProfileModalOpen(false);
+    setMapNotice({ message: 'Signed out' });
+  };
+
+  const handleSaveSingleMember = useCallback(async (memberName: string, stationId: string) => {
+    if (!currentUserRef.current || !memberName.trim() || !stationId) return;
+    try {
+      const updatedList = await api.upsertSavedMember(memberName.trim(), stationId);
+      setSavedMembers(updatedList);
+    } catch {
+      // Ignore background save errors cleanly
+    }
+  }, []);
+
+  const handleDeleteSavedMember = useCallback(async (memberId: number) => {
+    try {
+      await api.deleteSavedMember(memberId);
+      setSavedMembers((prev) => prev.filter((m) => m.id !== memberId));
+    } catch {
+      // Ignore errors
+    }
+  }, []);
+
+  const handleDeleteHistoryItem = async (itemId: number) => {
+    try {
+      await api.deleteSearchHistoryItem(itemId);
+      setSearchHistory((prev) => prev.filter((h) => h.id !== itemId));
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleClearHistory = async () => {
+    try {
+      await api.clearAllSearchHistory();
+      setSearchHistory([]);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleLoadHistoryItem = (item: SearchHistoryItem) => {
+    const restoredFriends: FriendInput[] = item.friends.map((f) => ({
+      name: f.name,
+      origin_station_id: f.origin_station_id,
+    }));
+    const destStation = stations.find((s) => s.id === item.destination_station_id);
+    const anyUC =
+      Boolean(destStation?.is_under_construction) ||
+      restoredFriends.some((f) => stations.find((s) => s.id === f.origin_station_id)?.is_under_construction);
+    const nextUC = anyUC ? true : includeUnderConstruction;
+    if (anyUC) setIncludeUnderConstruction(true);
+
+    setFriends(restoredFriends);
+    setDestinationId(item.destination_station_id);
+    setProfileModalOpen(false);
+    setMobilePanelOpen(false);
+    setMapNotice({ message: `Loaded trip to ${item.destination_station_name}` });
+    runPlanner(restoredFriends, item.destination_station_id, nextUC, true, true);
+  };
 
   const toggleMobileTab = (tab: MobileSheetTab) => {
     if (!mobilePanelOpen) {
@@ -271,6 +420,7 @@ function App() {
         message: `Added ${newName} at ${station.name}`,
         undoFriends: prevFriends,
       });
+      handleSaveSingleMember(newName, station.id);
       syncRoutesIfReady(updated, destinationId, nextUC, false);
       return;
     }
@@ -461,12 +611,39 @@ function App() {
           <button
             type="button"
             onClick={() => setFitTrigger((n) => n + 1)}
-            className="px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/70 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors"
+            className="px-2 sm:px-2.5 py-1.5 bg-indigo-50 dark:bg-indigo-950/70 hover:bg-indigo-100 dark:hover:bg-indigo-900 text-indigo-700 dark:text-indigo-300 border border-indigo-100 dark:border-indigo-800 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors"
             title="Fit active group and routes on map"
           >
             <Compass className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Fit Map</span>
           </button>
+
+          {/* Top-Right Profile (when signed in) or Login/Register button */}
+          {currentUser ? (
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              className="flex items-center gap-1.5 pl-1 pr-2 sm:pr-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-full transition-colors shrink-0"
+              title={`Profile (${currentUser.name})`}
+              aria-label="Open profile"
+            >
+              <span className="w-6 h-6 rounded-full bg-indigo-600 text-white text-[11px] font-extrabold flex items-center justify-center shrink-0">
+                {currentUser.name.charAt(0).toUpperCase()}
+              </span>
+              <span className="hidden sm:inline text-[11px] font-bold text-slate-800 dark:text-slate-100 max-w-[90px] truncate">
+                {currentUser.name.split(' ')[0]}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-sm transition-colors shrink-0"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Login</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -541,6 +718,11 @@ function App() {
                   onFocusStation={triggerFocusStation}
                   draftTrigger={memberDraft}
                   destinationId={destinationId}
+                  currentUser={currentUser}
+                  savedMembers={savedMembers}
+                  onMemberSaved={handleSaveSingleMember}
+                  onDeleteSavedMember={handleDeleteSavedMember}
+                  onOpenAuth={() => setAuthModalOpen(true)}
                   onPickNewMemberStationOnMap={(draftName) => {
                     setMemberDraft((prev) => ({
                       open: true,
@@ -778,6 +960,14 @@ function App() {
                   draftTrigger={memberDraft}
                   destinationId={destinationId}
                   inlineStationPicker
+                  currentUser={currentUser}
+                  savedMembers={savedMembers}
+                  onMemberSaved={handleSaveSingleMember}
+                  onDeleteSavedMember={handleDeleteSavedMember}
+                  onOpenAuth={() => {
+                    setMobilePanelOpen(false);
+                    setAuthModalOpen(true);
+                  }}
                   onPickNewMemberStationOnMap={(draftName) => {
                     setMemberDraft((prev) => ({
                       open: true,
@@ -952,6 +1142,33 @@ function App() {
             </button>
           </nav>
         </section>
+        {/* Auth Login / Register Modal */}
+        {authModalOpen && (
+          <AuthModal
+            stations={stations}
+            onSuccess={handleAuthSuccess}
+            onClose={() => setAuthModalOpen(false)}
+          />
+        )}
+
+        {/* User Profile Modal (Personal Details + Previous Searches) */}
+        {profileModalOpen && currentUser && (
+          <ProfileModal
+            user={currentUser}
+            stations={stations}
+            searchHistory={searchHistory}
+            onUpdateUser={(updated) => {
+              setCurrentUser(updated);
+              setMapNotice({ message: 'Personal details saved' });
+            }}
+            onLoadHistoryItem={handleLoadHistoryItem}
+            onDeleteHistoryItem={handleDeleteHistoryItem}
+            onClearHistory={handleClearHistory}
+            onLogout={handleLogout}
+            onClose={() => setProfileModalOpen(false)}
+          />
+        )}
+
         {/* iOS Safari Add-to-Home-Screen Helper Modal */}
         {showIOSInstallModal && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">

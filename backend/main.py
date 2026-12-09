@@ -1,19 +1,32 @@
-from fastapi import FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
+import re
 from typing import List
 
 from models import (
     AnalyzeRequest,
+    AuthResponse,
     BreakdownRequest,
     HealthResponse,
+    LoginRequest,
     MeetupBreakdownResponse,
     MeetupOption,
     Preset,
     ProgressivePlan,
     ProgressivePlanRequest,
+    RegisterRequest,
+    SavedMemberItem,
+    SavedMemberRequest,
+    SearchHistoryCreate,
+    SearchHistoryCreateResponse,
+    SearchHistoryFriend,
+    SearchHistoryItem,
     Station,
     TrackSegment,
+    UpdateProfileRequest,
+    UserProfile,
 )
+import auth
 import database
 from graph import (
     build_adj_graph,
@@ -249,3 +262,214 @@ def plan_progressive_meetup(req: ProgressivePlanRequest):
             detail="No valid convergence plan found across the network.",
         )
     return plans
+
+
+# =============================================================================
+# Authentication, Profile, Previous Searches & Saved Members Endpoints
+# =============================================================================
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_user_fields(name: str | None = None, email: str | None = None, password: str | None = None, home_station_id: str | None = None):
+    if name is not None and not name.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Full name cannot be empty.")
+    if email is not None and not _EMAIL_RE.match(email.strip()):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please enter a valid email address.")
+    if password is not None and len(password) < 6:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must be at least 6 characters.")
+    if home_station_id:
+        if not database.get_station_by_id(home_station_id.strip()):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Home station '{home_station_id}' not found.")
+
+
+@app.post("/api/auth/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def register_user(req: RegisterRequest):
+    """Registers a new user account with salted PBKDF2 password hashing."""
+    _validate_user_fields(
+        name=req.name,
+        email=req.email,
+        password=req.password,
+        home_station_id=req.home_station_id,
+    )
+    if database.get_user_by_email(req.email):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        )
+    pw_hash = auth.hash_password(req.password)
+    user = database.create_user(
+        name=req.name,
+        email=req.email,
+        password_hash=pw_hash,
+        phone=req.phone,
+        home_station_id=req.home_station_id,
+    )
+    token = auth.create_access_token(user.id, user.email)
+    return AuthResponse(access_token=token, user=user)
+
+
+@app.post("/api/auth/login", response_model=AuthResponse)
+def login_user(req: LoginRequest):
+    """Authenticates an existing user and returns a signed bearer token + profile."""
+    existing = database.get_user_by_email(req.email)
+    if not existing or not auth.verify_password(req.password, existing["password_hash"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+        )
+    user = UserProfile(
+        id=int(existing["id"]),
+        name=existing["name"],
+        email=existing["email"],
+        phone=existing["phone"] or "",
+        home_station_id=existing["home_station_id"] or "",
+        created_at=existing["created_at"],
+    )
+    token = auth.create_access_token(user.id, user.email)
+    return AuthResponse(access_token=token, user=user)
+
+
+@app.get("/api/auth/me", response_model=UserProfile)
+def get_me(user_id: int = Depends(auth.get_current_user_id)):
+    """Returns the signed-in user's personal profile details."""
+    row = database.get_user_by_id(user_id)
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    return UserProfile(
+        id=int(row["id"]),
+        name=row["name"],
+        email=row["email"],
+        phone=row["phone"] or "",
+        home_station_id=row["home_station_id"] or "",
+        created_at=row["created_at"],
+    )
+
+
+@app.patch("/api/auth/me", response_model=UserProfile)
+def update_me(req: UpdateProfileRequest, user_id: int = Depends(auth.get_current_user_id)):
+    """Updates personal details (name, email, phone, home station) or password."""
+    existing = database.get_user_by_id(user_id)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    _validate_user_fields(
+        name=req.name,
+        email=req.email,
+        password=req.new_password if req.new_password else None,
+        home_station_id=req.home_station_id if req.home_station_id else None,
+    )
+
+    if req.email is not None and req.email.strip().lower() != existing["email"].lower():
+        conflict = database.get_user_by_email(req.email)
+        if conflict and int(conflict["id"]) != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Another account already uses this email address.",
+            )
+
+    new_pw_hash = None
+    if req.new_password:
+        if not req.current_password or not auth.verify_password(req.current_password, existing["password_hash"]):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Current password is incorrect.",
+            )
+        new_pw_hash = auth.hash_password(req.new_password)
+
+    updated = database.update_user_profile(
+        user_id=user_id,
+        name=req.name,
+        email=req.email,
+        phone=req.phone,
+        home_station_id=req.home_station_id,
+        new_password_hash=new_pw_hash,
+    )
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    return updated
+
+
+@app.get("/api/user/history", response_model=List[SearchHistoryItem])
+def get_user_history(user_id: int = Depends(auth.get_current_user_id)):
+    """Returns previous meetup searches for the signed-in user."""
+    return database.get_search_history(user_id)
+
+
+@app.post("/api/user/history", response_model=SearchHistoryCreateResponse)
+def save_user_history(req: SearchHistoryCreate, user_id: int = Depends(auth.get_current_user_id)):
+    """Saves a completed meetup search and automatically upserts previous members."""
+    stations_map = database.get_stations_map()
+    dest_name = req.destination_station_name
+    if not dest_name and req.destination_station_id in stations_map:
+        dest_name = stations_map[req.destination_station_id].name
+
+    enriched_friends: List[SearchHistoryFriend] = []
+    for f in req.friends:
+        st_name = f.origin_station_name
+        if not st_name and f.origin_station_id in stations_map:
+            st_name = stations_map[f.origin_station_id].name
+        enriched_friends.append(
+            SearchHistoryFriend(
+                name=f.name.strip(),
+                origin_station_id=f.origin_station_id,
+                origin_station_name=st_name or f.origin_station_id,
+            )
+        )
+        if f.origin_station_id in stations_map and f.name.strip():
+            database.upsert_saved_member(user_id, f.name.strip(), f.origin_station_id)
+
+    item = database.add_search_history(
+        user_id=user_id,
+        friends=enriched_friends,
+        destination_station_id=req.destination_station_id,
+        destination_station_name=dest_name or req.destination_station_id,
+        plan_title=req.plan_title,
+        total_detour_min=req.total_detour_min,
+    )
+    return SearchHistoryCreateResponse(
+        history_item=item,
+        saved_members=database.get_saved_members(user_id),
+    )
+
+
+@app.delete("/api/user/history/{item_id}")
+def delete_user_history_item(item_id: int, user_id: int = Depends(auth.get_current_user_id)):
+    """Deletes one search history entry belonging to the current user."""
+    deleted = database.delete_search_history_item(user_id, item_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="History item not found.")
+    return {"deleted": True}
+
+
+@app.delete("/api/user/history")
+def clear_user_history(user_id: int = Depends(auth.get_current_user_id)):
+    """Clears all previous searches for the current user."""
+    database.clear_search_history(user_id)
+    return {"cleared": True}
+
+
+@app.get("/api/user/members", response_model=List[SavedMemberItem])
+def get_user_members(user_id: int = Depends(auth.get_current_user_id)):
+    """Returns previously used members with their most recent starting stations."""
+    return database.get_saved_members(user_id)
+
+
+@app.post("/api/user/members", response_model=List[SavedMemberItem])
+def save_user_member(req: SavedMemberRequest, user_id: int = Depends(auth.get_current_user_id)):
+    """Saves or updates a member + starting station for quick reuse."""
+    if not req.member_name.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Member name cannot be empty.")
+    if not database.get_station_by_id(req.station_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Station not found.")
+    database.upsert_saved_member(user_id, req.member_name.strip(), req.station_id)
+    return database.get_saved_members(user_id)
+
+
+@app.delete("/api/user/members/{member_id}")
+def delete_user_member(member_id: int, user_id: int = Depends(auth.get_current_user_id)):
+    """Removes a saved member from previous members list."""
+    deleted = database.delete_saved_member(user_id, member_id)
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Saved member not found.")
+    return {"deleted": True}

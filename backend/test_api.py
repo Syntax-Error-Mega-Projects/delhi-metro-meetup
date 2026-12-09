@@ -1,3 +1,5 @@
+import shutil
+import database as backend_db
 from fastapi.testclient import TestClient
 from main import app
 
@@ -231,4 +233,105 @@ def test_progressive_plan_seven_friends_greedy():
     plans = res.json()
     assert len(plans) >= 1
     assert len(plans[0]["person_itineraries"]) == 7
+
+
+def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
+    # Copy metro.db into pytest tmp_path so tests never leave dummy accounts in db/metro.db
+    orig_db = backend_db.get_db_path()
+    temp_db = tmp_path / "test_metro.db"
+    shutil.copy2(orig_db, temp_db)
+    monkeypatch.setenv("DB_PATH", str(temp_db))
+
+    # 1. Unauthenticated /me fails with 401
+    unauth = client.get("/api/auth/me")
+    assert unauth.status_code == 401
+
+    # 2. Register user
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "Paras Singh",
+            "email": "paras@example.com",
+            "password": "secret123",
+            "phone": "9876543210",
+            "home_station_id": "UTTAM_NAGAR_WEST",
+        },
+    )
+    assert reg.status_code == 201
+    reg_data = reg.json()
+    assert reg_data["user"]["name"] == "Paras Singh"
+    assert reg_data["user"]["email"] == "paras@example.com"
+    assert reg_data["user"]["home_station_id"] == "UTTAM_NAGAR_WEST"
+    token = reg_data["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 3. Duplicate email returns 409 Conflict
+    dup = client.post(
+        "/api/auth/register",
+        json={"name": "Other", "email": "PARAS@example.com", "password": "secret123"},
+    )
+    assert dup.status_code == 409
+
+    # 4. Bad password login returns 401
+    bad_login = client.post(
+        "/api/auth/login",
+        json={"email": "paras@example.com", "password": "wrongpassword"},
+    )
+    assert bad_login.status_code == 401
+
+    # 5. Valid login returns token & profile
+    good_login = client.post(
+        "/api/auth/login",
+        json={"email": "paras@example.com", "password": "secret123"},
+    )
+    assert good_login.status_code == 200
+    assert good_login.json()["user"]["id"] == reg_data["user"]["id"]
+
+    # 6. Update personal details & password
+    upd = client.patch(
+        "/api/auth/me",
+        headers=headers,
+        json={"name": "Paras S.", "home_station_id": "RAJOURI_GARDEN"},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["name"] == "Paras S."
+    assert upd.json()["home_station_id"] == "RAJOURI_GARDEN"
+
+    # 7. Save search history -> automatically populates saved_members (Previous Members)
+    hist_res = client.post(
+        "/api/user/history",
+        headers=headers,
+        json={
+            "friends": [
+                {"name": "Paras", "origin_station_id": "UTTAM_NAGAR_WEST"},
+                {"name": "Angel", "origin_station_id": "NETAJI_SUBHASH_PLACE"},
+            ],
+            "destination_station_id": "RAJIV_CHOWK",
+            "plan_title": "Paras & Angel meet at Kirti Nagar -> Rajiv Chowk",
+            "total_detour_min": 4.2,
+        },
+    )
+    assert hist_res.status_code == 200
+    hist_payload = hist_res.json()
+    assert hist_payload["history_item"]["destination_station_name"] == "Rajiv Chowk"
+    member_names = {m["member_name"] for m in hist_payload["saved_members"]}
+    assert member_names == {"Paras", "Angel"}
+
+    # 8. Retrieve previous searches & previous members
+    list_hist = client.get("/api/user/history", headers=headers)
+    assert list_hist.status_code == 200
+    assert len(list_hist.json()) == 1
+
+    list_members = client.get("/api/user/members", headers=headers)
+    assert list_members.status_code == 200
+    assert len(list_members.json()) == 2
+
+    # 9. Delete a saved member and history item
+    first_member_id = list_members.json()[0]["id"]
+    del_mem = client.delete(f"/api/user/members/{first_member_id}", headers=headers)
+    assert del_mem.status_code == 200
+
+    first_hist_id = list_hist.json()[0]["id"]
+    del_hist = client.delete(f"/api/user/history/{first_hist_id}", headers=headers)
+    assert del_hist.status_code == 200
 

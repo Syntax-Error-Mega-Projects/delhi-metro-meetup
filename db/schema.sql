@@ -40,3 +40,41 @@ CREATE TABLE IF NOT EXISTS presets (
 CREATE INDEX IF NOT EXISTS idx_edges_source ON edges(source_station_id);
 CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target_station_id);
 CREATE INDEX IF NOT EXISTS idx_stations_line_code ON stations(line_code);
+
+-- User Accounts, Saved Members & Search History
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    phone TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    home_station_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS saved_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    member_name TEXT NOT NULL,
+    member_name_key TEXT NOT NULL,
+    station_id TEXT NOT NULL,
+    last_used_at TEXT NOT NULL,
+    UNIQUE(user_id, member_name_key),
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY(station_id) REFERENCES stations(id)
+);
+
+CREATE TABLE IF NOT EXISTS search_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    friends_json TEXT NOT NULL,
+    destination_station_id TEXT NOT NULL,
+    destination_station_name TEXT NOT NULL,
+    plan_title TEXT NOT NULL DEFAULT '',
+    total_detour_min REAL NOT NULL DEFAULT 0.0,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_saved_members_user ON saved_members(user_id, last_used_at DESC);
+CREATE INDEX IF NOT EXISTS idx_search_history_user ON search_history(user_id, created_at DESC);

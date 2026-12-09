@@ -8,6 +8,15 @@ import {
   MeetupBreakdownResponse,
   ProgressivePlanRequest,
   ProgressivePlan,
+  RegisterRequest,
+  LoginRequest,
+  AuthResponse,
+  UserProfile,
+  UpdateProfileRequest,
+  SavedMemberItem,
+  SearchHistoryItem,
+  SearchHistoryCreate,
+  SearchHistoryCreateResponse,
 } from '../types';
 import {
   analyzeMeetupLocal,
@@ -16,8 +25,43 @@ import {
   getStaticStations,
   planProgressiveMeetupLocal,
 } from '../utils/localRouting';
+import {
+  clearUserHistoryLocal,
+  deleteUserHistoryItemLocal,
+  deleteUserMemberLocal,
+  getMeLocal,
+  getUserHistoryLocal,
+  getUserMembersLocal,
+  LocalAuthError,
+  loginLocal,
+  registerLocal,
+  saveUserHistoryLocal,
+  saveUserMemberLocal,
+  updateMeLocal,
+} from '../utils/localAuth';
 
 const API_BASE = '/api';
+const AUTH_TOKEN_KEY = 'metro_auth_token_v1';
+
+export function getStoredAuthToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAuthToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(AUTH_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage failures
+  }
+}
 
 const isStaticHosted = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -58,18 +102,29 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return res.json();
 }
 
-async function withFallback<T>(remoteCall: () => Promise<T>, localCall: () => T): Promise<T> {
+async function runLocalCall<T>(localCall: () => T | Promise<T>): Promise<T> {
+  try {
+    return await localCall();
+  } catch (err) {
+    if (err instanceof LocalAuthError) {
+      throw new ApiError(err.message, err.status);
+    }
+    throw err;
+  }
+}
+
+async function withFallback<T>(remoteCall: () => Promise<T>, localCall: () => T | Promise<T>): Promise<T> {
   if (isStaticHosted()) {
-    return localCall();
+    return runLocalCall(localCall);
   }
   try {
     return await remoteCall();
   } catch (err) {
-    // Preserve explicit 4xx validation errors from running FastAPI backend; fall back on 5xx/404-static/network errors
+    // Preserve explicit 4xx validation/auth errors from running FastAPI backend; fall back on 5xx/404-static/network errors
     if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 404) {
       throw err;
     }
-    return localCall();
+    return runLocalCall(localCall);
   }
 }
 
@@ -152,5 +207,179 @@ export async function planProgressiveMeetup(payload: ProgressivePlanRequest): Pr
       return handleResponse(res);
     },
     () => planProgressiveMeetupLocal(payload)
+  );
+}
+
+function authHeaders(): Record<string, string> {
+  const token = getStoredAuthToken();
+  return token
+    ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+    : { 'Content-Type': 'application/json' };
+}
+
+export async function registerUser(payload: RegisterRequest): Promise<AuthResponse> {
+  const data = await withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return handleResponse<AuthResponse>(res);
+    },
+    () => registerLocal(payload)
+  );
+  setStoredAuthToken(data.access_token);
+  return data;
+}
+
+export async function loginUser(payload: LoginRequest): Promise<AuthResponse> {
+  const data = await withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return handleResponse<AuthResponse>(res);
+    },
+    () => loginLocal(payload)
+  );
+  setStoredAuthToken(data.access_token);
+  return data;
+}
+
+export function logoutUser(): void {
+  setStoredAuthToken(null);
+}
+
+export async function fetchCurrentUser(): Promise<UserProfile> {
+  const token = getStoredAuthToken();
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/auth/me`, {
+        headers: authHeaders(),
+      });
+      return handleResponse<UserProfile>(res);
+    },
+    () => getMeLocal(token)
+  );
+}
+
+export async function updateCurrentUser(payload: UpdateProfileRequest): Promise<UserProfile> {
+  const token = getStoredAuthToken();
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/auth/me`, {
+        method: 'PATCH',
+        headers: authHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return handleResponse<UserProfile>(res);
+    },
+    () => updateMeLocal(token, payload)
+  );
+}
+
+export async function fetchSearchHistory(): Promise<SearchHistoryItem[]> {
+  const token = getStoredAuthToken();
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/user/history`, {
+        headers: authHeaders(),
+      });
+      return handleResponse<SearchHistoryItem[]>(res);
+    },
+    () => getUserHistoryLocal(token)
+  );
+}
+
+export async function recordSearchHistory(
+  payload: SearchHistoryCreate
+): Promise<SearchHistoryCreateResponse> {
+  const token = getStoredAuthToken();
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/user/history`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(payload),
+      });
+      return handleResponse<SearchHistoryCreateResponse>(res);
+    },
+    () => saveUserHistoryLocal(token, payload)
+  );
+}
+
+export async function deleteSearchHistoryItem(itemId: number): Promise<void> {
+  const token = getStoredAuthToken();
+  await withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/user/history/${itemId}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      return handleResponse(res);
+    },
+    () => deleteUserHistoryItemLocal(token, itemId)
+  );
+}
+
+export async function clearAllSearchHistory(): Promise<void> {
+  const token = getStoredAuthToken();
+  await withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/user/history`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      return handleResponse(res);
+    },
+    () => clearUserHistoryLocal(token)
+  );
+}
+
+export async function fetchSavedMembers(): Promise<SavedMemberItem[]> {
+  const token = getStoredAuthToken();
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/user/members`, {
+        headers: authHeaders(),
+      });
+      return handleResponse<SavedMemberItem[]>(res);
+    },
+    () => getUserMembersLocal(token)
+  );
+}
+
+export async function upsertSavedMember(
+  memberName: string,
+  stationId: string
+): Promise<SavedMemberItem[]> {
+  const token = getStoredAuthToken();
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/user/members`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ member_name: memberName, station_id: stationId }),
+      });
+      return handleResponse<SavedMemberItem[]>(res);
+    },
+    () => saveUserMemberLocal(token, memberName, stationId)
+  );
+}
+
+export async function deleteSavedMember(memberId: number): Promise<void> {
+  const token = getStoredAuthToken();
+  await withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/user/members/${memberId}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      return handleResponse(res);
+    },
+    () => deleteUserMemberLocal(token, memberId)
   );
 }
