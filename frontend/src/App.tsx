@@ -1,0 +1,901 @@
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import {
+  Station,
+  TrackSegment,
+  MeetupOption,
+  MeetupBreakdownResponse,
+  ProgressivePlan,
+  PlanningMode,
+  FriendInput,
+  MapClickMode,
+} from './types';
+import * as api from './services/api';
+import { FriendInputList } from './components/FriendInputList';
+import { DestinationSelect } from './components/DestinationSelect';
+import { MeetupCard } from './components/MeetupCard';
+import { MeetupDetailPanel } from './components/MeetupDetailPanel';
+import { ProgressivePlanPanel } from './components/ProgressivePlanPanel';
+import { MetroMap } from './components/MetroMap';
+import { getFriendColor } from './constants/lines';
+import { getDefaultStartTime } from './utils/time';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Compass,
+  GitMerge,
+  Loader2,
+  MapPin,
+  Route,
+  SlidersHorizontal,
+  Trophy,
+  Undo2,
+  Users,
+  X,
+} from 'lucide-react';
+
+type MobileSheetTab = 'plan' | 'group' | 'hubs';
+type MobileSheetSnap = 'min' | 'peek' | 'full';
+
+function App() {
+  const [stations, setStations] = useState<Station[]>([]);
+  const [edges, setEdges] = useState<TrackSegment[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // Form State
+  const [friends, setFriends] = useState<FriendInput[]>([
+    { name: 'Aman', origin_station_id: 'HAIDERPUR_BADLI_MOR' },
+    { name: 'Priya', origin_station_id: 'UTTAM_NAGAR_WEST' },
+    { name: 'Rohan', origin_station_id: 'HAUZ_KHAS' },
+  ]);
+  const [destinationId, setDestinationId] = useState<string>('NEW_DELHI');
+  const [startTime, setStartTime] = useState<string>(() => getDefaultStartTime());
+  const [includeUnderConstruction, setIncludeUnderConstruction] = useState<boolean>(false);
+  const [planningMode, setPlanningMode] = useState<PlanningMode>('progressive');
+
+  // Responsive Shell State
+  const [desktopGroupOpen, setDesktopGroupOpen] = useState<boolean>(false);
+  const [mobileTab, setMobileTab] = useState<MobileSheetTab>('plan');
+  const [mobileSnap, setMobileSnap] = useState<MobileSheetSnap>('peek');
+
+  // Map Interaction State
+  const [clickMode, setClickMode] = useState<MapClickMode>({ type: 'add_member' });
+  const [focusTarget, setFocusTarget] = useState<{ id: string; seq: number } | null>(null);
+  const triggerFocusStation = useCallback((id: string) => {
+    setFocusTarget((prev) => ({ id, seq: (prev?.seq || 0) + 1 }));
+  }, []);
+  const [fitTrigger, setFitTrigger] = useState<number>(0);
+
+  const [mapNotice, setMapNotice] = useState<{
+    message: string;
+    addedMemberIndex?: number;
+    undoFriends?: FriendInput[];
+  } | null>(null);
+
+  // Progressive Plan State
+  const [progressivePlans, setProgressivePlans] = useState<ProgressivePlan[]>([]);
+  const [selectedPlanIndex, setSelectedPlanIndex] = useState<number>(0);
+  const [isPlanningProgressive, setIsPlanningProgressive] = useState(false);
+
+  // Single Common Hub State
+  const [options, setOptions] = useState<MeetupOption[]>([]);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [selectedOption, setSelectedOption] = useState<MeetupOption | null>(null);
+  const [breakdown, setBreakdown] = useState<MeetupBreakdownResponse | null>(null);
+  const [isFetchingBreakdown, setIsFetchingBreakdown] = useState(false);
+
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [focusedFriendIndex, setFocusedFriendIndex] = useState<number | null>(null);
+
+  const requestSeqRef = useRef(0);
+
+  const stationNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const s of stations) m.set(s.id, s.name);
+    return m;
+  }, [stations]);
+
+  const runPlanner = useCallback(
+    async (
+      targetFriends: FriendInput[],
+      targetDestId: string,
+      includeUC: boolean,
+      mode: PlanningMode,
+      shouldFitMap: boolean
+    ) => {
+      const seq = ++requestSeqRef.current;
+      setErrorMessage(null);
+      setFocusedFriendIndex(null);
+
+      if (mode === 'progressive') {
+        setIsPlanningProgressive(true);
+        try {
+          const plans = await api.planProgressiveMeetup({
+            friends: targetFriends,
+            destination_station_id: targetDestId,
+            max_plans: 3,
+            include_under_construction: includeUC ? true : null,
+          });
+          if (seq !== requestSeqRef.current) return;
+          setProgressivePlans(plans);
+          setSelectedPlanIndex(0);
+          if (shouldFitMap) {
+            setFitTrigger((n) => n + 1);
+          }
+        } catch (err: any) {
+          if (seq !== requestSeqRef.current) return;
+          console.error('Progressive planning failed:', err);
+          setErrorMessage(
+            err.message || 'Could not plan progressive route. Ensure at least 2 valid members are selected.'
+          );
+        } finally {
+          if (seq === requestSeqRef.current) {
+            setIsPlanningProgressive(false);
+          }
+        }
+        return;
+      }
+
+      setIsAnalyzing(true);
+      try {
+        const results = await api.analyzeMeetup({
+          friends: targetFriends,
+          destination_station_id: targetDestId,
+          include_under_construction: includeUC ? true : null,
+        });
+        if (seq !== requestSeqRef.current) return;
+
+        setOptions(results);
+
+        if (results.length > 0) {
+          const topOpt = results[0];
+          setSelectedOption(topOpt);
+          setIsFetchingBreakdown(true);
+          const bd = await api.fetchMeetupBreakdown({
+            friends: targetFriends,
+            destination_station_id: targetDestId,
+            selected_meetup_station_id: topOpt.meetup_station_id,
+            include_under_construction: includeUC ? true : null,
+          });
+          if (seq !== requestSeqRef.current) return;
+          setBreakdown(bd);
+        } else {
+          setSelectedOption(null);
+          setBreakdown(null);
+        }
+
+        if (shouldFitMap) {
+          setFitTrigger((n) => n + 1);
+        }
+      } catch (err: any) {
+        if (seq !== requestSeqRef.current) return;
+        console.error('Analyze failed:', err);
+        setErrorMessage(
+          err.message || 'Analysis failed. Please ensure at least 2 members have valid stations.'
+        );
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setIsAnalyzing(false);
+          setIsFetchingBreakdown(false);
+        }
+      }
+    },
+    []
+  );
+
+  const syncRoutesIfReady = useCallback(
+    (
+      nextFriends: FriendInput[],
+      nextDestId: string,
+      nextUC: boolean,
+      mode: PlanningMode,
+      shouldFit = false
+    ) => {
+      if (
+        nextFriends.length >= 2 &&
+        nextDestId &&
+        nextFriends.every((f) => Boolean(f.origin_station_id) && f.origin_station_id !== nextDestId)
+      ) {
+        runPlanner(nextFriends, nextDestId, nextUC, mode, shouldFit);
+      } else {
+        setProgressivePlans([]);
+        setOptions([]);
+        setSelectedOption(null);
+        setBreakdown(null);
+      }
+    },
+    [runPlanner]
+  );
+
+  useEffect(() => {
+    async function init() {
+      try {
+        const [s, e] = await Promise.all([api.fetchStations(), api.fetchEdges()]);
+        setStations(s);
+        setEdges(e);
+        runPlanner(friends, destinationId, false, 'progressive', true);
+      } catch (err) {
+        console.error('Failed to init:', err);
+        setErrorMessage('Could not load metro network from API. Please verify backend is running.');
+      } finally {
+        setLoading(false);
+      }
+    }
+    init();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleModeSwitch = (nextMode: PlanningMode) => {
+    if (nextMode === planningMode) return;
+    setPlanningMode(nextMode);
+    syncRoutesIfReady(friends, destinationId, includeUnderConstruction, nextMode, true);
+  };
+
+  const handleSelectOption = async (option: MeetupOption) => {
+    const seq = ++requestSeqRef.current;
+    setErrorMessage(null);
+    setPlanningMode('single_hub');
+    setSelectedOption(option);
+    setFocusedFriendIndex(null);
+    setIsFetchingBreakdown(true);
+    try {
+      const data = await api.fetchMeetupBreakdown({
+        friends,
+        destination_station_id: destinationId,
+        selected_meetup_station_id: option.meetup_station_id,
+        include_under_construction: includeUnderConstruction ? true : null,
+      });
+      if (seq !== requestSeqRef.current) return;
+      setBreakdown(data);
+      setFitTrigger((n) => n + 1);
+    } catch (err: any) {
+      if (seq !== requestSeqRef.current) return;
+      console.error('Breakdown failed:', err);
+      setErrorMessage(err.message || 'Failed to compute route breakdown.');
+    } finally {
+      if (seq === requestSeqRef.current) {
+        setIsFetchingBreakdown(false);
+      }
+    }
+  };
+
+  const handleInspectMeetupAtStation = async (station: Station) => {
+    const validFriends = friends.filter((f) => Boolean(f.origin_station_id));
+    if (validFriends.length < 2 || !destinationId) {
+      setErrorMessage('Add at least 2 members and select a destination first.');
+      return;
+    }
+    const syntheticOption: MeetupOption = {
+      meetup_station_id: station.id,
+      meetup_station_name: station.name,
+      is_interchange: station.is_interchange,
+      lines: station.line.split('/').map((l) => l.trim()),
+      total_group_travel_time_min: 0,
+      max_travel_time_min: 0,
+      min_travel_time_min: 0,
+      wait_time_spread_min: 0,
+      score: 0,
+    };
+    await handleSelectOption(syntheticOption);
+    setMobileTab('hubs');
+    setMobileSnap('peek');
+  };
+
+  const handleAddMemberAtStation = (station: Station) => {
+    if (station.id === destinationId) {
+      setErrorMessage(
+        `${station.name} is the Destination. Pick a different starting station or change Destination first.`
+      );
+      return;
+    }
+    const prevFriends = [...friends];
+    const emptyIdx = friends.findIndex((f) => !f.origin_station_id);
+    let updated: FriendInput[];
+    let targetIdx: number;
+    let labelName: string;
+
+    if (emptyIdx !== -1) {
+      updated = [...friends];
+      targetIdx = emptyIdx;
+      labelName = updated[emptyIdx].name || `Member ${emptyIdx + 1}`;
+      updated[emptyIdx] = { ...updated[emptyIdx], origin_station_id: station.id };
+    } else {
+      targetIdx = friends.length;
+      labelName = `Member ${targetIdx + 1}`;
+      updated = [...friends, { name: labelName, origin_station_id: station.id }];
+    }
+
+    const nextUC = station.is_under_construction ? true : includeUnderConstruction;
+    if (station.is_under_construction) {
+      setIncludeUnderConstruction(true);
+    }
+
+    setFriends(updated);
+    setErrorMessage(null);
+    setMapNotice({
+      message: `${emptyIdx !== -1 ? 'Assigned' : 'Added'} ${labelName} at ${station.name}`,
+      addedMemberIndex: targetIdx,
+      undoFriends: prevFriends,
+    });
+    syncRoutesIfReady(updated, destinationId, nextUC, planningMode, false);
+  };
+
+  const handleRenameAddedMember = (index: number, newName: string) => {
+    const updated = [...friends];
+    if (!updated[index]) return;
+    updated[index] = { ...updated[index], name: newName };
+    setFriends(updated);
+    syncRoutesIfReady(updated, destinationId, includeUnderConstruction, planningMode, false);
+  };
+
+  const handleAssignFriendOrigin = (friendIndex: number, station: Station) => {
+    if (station.id === destinationId) {
+      setErrorMessage(`${station.name} is the Destination. Pick a different origin station.`);
+      return;
+    }
+    const updated = [...friends];
+    if (!updated[friendIndex]) return;
+    const friendName = updated[friendIndex].name || `Member ${friendIndex + 1}`;
+    updated[friendIndex] = { ...updated[friendIndex], origin_station_id: station.id };
+
+    const nextUC = station.is_under_construction ? true : includeUnderConstruction;
+    if (station.is_under_construction) {
+      setIncludeUnderConstruction(true);
+    }
+
+    setFriends(updated);
+    setErrorMessage(null);
+    setMapNotice({
+      message: `Moved ${friendName} to ${station.name}`,
+    });
+    setMobileSnap('peek');
+    syncRoutesIfReady(updated, destinationId, nextUC, planningMode, false);
+  };
+
+  const handleSetDestination = (station: Station) => {
+    const conflict = friends.find((f) => f.origin_station_id === station.id);
+    if (conflict) {
+      setErrorMessage(
+        `${conflict.name || 'A member'} starts at ${station.name}. Move them first before setting it as Destination.`
+      );
+      return;
+    }
+    const nextUC = station.is_under_construction ? true : includeUnderConstruction;
+    if (station.is_under_construction) {
+      setIncludeUnderConstruction(true);
+    }
+    setDestinationId(station.id);
+    setErrorMessage(null);
+    setMapNotice({
+      message: `Destination set to ${station.name}`,
+    });
+    setMobileSnap('peek');
+    syncRoutesIfReady(friends, station.id, nextUC, planningMode, false);
+  };
+
+  const handleFriendsChange = (updated: FriendInput[]) => {
+    setFriends(updated);
+    syncRoutesIfReady(updated, destinationId, includeUnderConstruction, planningMode, false);
+  };
+
+  const handleDestinationChange = (stationId: string) => {
+    const conflict = friends.find((f) => f.origin_station_id === stationId);
+    if (conflict) {
+      setErrorMessage(
+        `${conflict.name || 'A member'} already starts at ${stationNameById.get(stationId) || stationId}.`
+      );
+      return;
+    }
+    setDestinationId(stationId);
+    setErrorMessage(null);
+    syncRoutesIfReady(friends, stationId, includeUnderConstruction, planningMode, false);
+  };
+
+  const handleToggleUnderConstruction = () => {
+    const nextUC = !includeUnderConstruction;
+    setIncludeUnderConstruction(nextUC);
+    syncRoutesIfReady(friends, destinationId, nextUC, planningMode, false);
+  };
+
+  const activeProgressivePlan =
+    planningMode === 'progressive' && progressivePlans.length > 0
+      ? progressivePlans[Math.min(selectedPlanIndex, progressivePlans.length - 1)]
+      : null;
+
+  const destinationName = stationNameById.get(destinationId) || 'Select Destination';
+
+  if (loading) {
+    return (
+      <div className="h-[100dvh] flex flex-col items-center justify-center gap-3 text-indigo-600 bg-slate-50">
+        <Loader2 className="w-8 h-8 animate-spin" />
+        <p className="text-sm font-semibold text-slate-600">
+          Loading Delhi-NCR Metro map...
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-[100dvh] w-full bg-slate-50 flex flex-col overflow-hidden">
+      {/* Compact Top App Header */}
+      <header className="h-12 sm:h-13 shrink-0 bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-2 z-30">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-xl shrink-0">🚇</span>
+          <div className="min-w-0">
+            <h1 className="text-sm sm:text-base font-extrabold text-slate-900 truncate leading-tight">
+              Delhi-NCR Metro Meetup
+            </h1>
+            <p className="text-[10px] text-slate-500 hidden md:block truncate">
+              {stations.length} stations • En-route zero-U-turn convergence planner
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Real Clock Departure Picker */}
+          <label
+            className="flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-700 cursor-pointer"
+            title="Reference departure time"
+          >
+            <Clock className="w-3 h-3 text-indigo-600 shrink-0" />
+            <input
+              type="time"
+              value={startTime}
+              onChange={(e) => setStartTime(e.target.value)}
+              className="bg-transparent text-[11px] font-bold text-slate-800 focus:outline-none w-[74px]"
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={() => setFitTrigger((n) => n + 1)}
+            className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors"
+            title="Fit active group and routes on map"
+          >
+            <Compass className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Fit Map</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Shell */}
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row relative">
+        {/* DESKTOP LEFT SIDEBAR (hidden on mobile; mobile uses Bottom Sheet below) */}
+        <aside className="hidden lg:flex lg:w-[410px] xl:w-[440px] shrink-0 bg-white border-r border-slate-200 flex-col min-h-0 z-20">
+          {/* Compact Group Summary / Collapsible Editor */}
+          <div className="border-b border-slate-200 bg-slate-50/70 p-3 space-y-2.5 shrink-0">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                {friends.map((f, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => f.origin_station_id && triggerFocusStation(f.origin_station_id)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[11px] font-bold text-slate-700 hover:border-indigo-300"
+                    title={stationNameById.get(f.origin_station_id) || 'Unassigned'}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full"
+                      style={{ backgroundColor: getFriendColor(idx) }}
+                    />
+                    <span className="truncate max-w-[70px]">{f.name || `M${idx + 1}`}</span>
+                  </button>
+                ))}
+                <span className="text-slate-400 text-xs">→</span>
+                <button
+                  type="button"
+                  onClick={() => destinationId && triggerFocusStation(destinationId)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800"
+                >
+                  <MapPin className="w-3 h-3" />
+                  <span className="truncate max-w-[110px]">{destinationName}</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setDesktopGroupOpen((v) => !v)}
+                className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-indigo-300 text-[11px] font-bold text-slate-700 flex items-center gap-1 shrink-0"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                {desktopGroupOpen ? 'Done' : 'Edit'}
+              </button>
+            </div>
+
+            {desktopGroupOpen && (
+              <div className="pt-2 border-t border-slate-200 space-y-3 max-h-[42vh] overflow-y-auto pr-1">
+                <FriendInputList
+                  friends={friends}
+                  stations={stations}
+                  onChange={handleFriendsChange}
+                  pickingFriendIndex={clickMode.type === 'pick_origin' ? clickMode.friendIndex : null}
+                  onPickFromMap={(index) =>
+                    setClickMode(
+                      clickMode.type === 'pick_origin' && clickMode.friendIndex === index
+                        ? { type: 'add_member' }
+                        : { type: 'pick_origin', friendIndex: index }
+                    )
+                  }
+                  onFocusStation={triggerFocusStation}
+                />
+
+                <DestinationSelect
+                  stations={stations}
+                  value={destinationId}
+                  onChange={handleDestinationChange}
+                  isPickingOnMap={clickMode.type === 'set_destination'}
+                  onPickFromMap={() =>
+                    setClickMode(
+                      clickMode.type === 'set_destination'
+                        ? { type: 'add_member' }
+                        : { type: 'set_destination' }
+                    )
+                  }
+                  onFocusStation={triggerFocusStation}
+                />
+              </div>
+            )}
+
+            {/* Strategy Switcher */}
+            <div className="bg-slate-200/70 p-1 rounded-xl grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('progressive')}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
+                  planningMode === 'progressive'
+                    ? 'bg-white text-emerald-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <GitMerge className="w-3.5 h-3.5" />
+                Join En-Route
+              </button>
+              <button
+                type="button"
+                onClick={() => handleModeSwitch('single_hub')}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all ${
+                  planningMode === 'single_hub'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                Single Hub
+              </button>
+            </div>
+          </div>
+
+          {/* Desktop Scrollable Results Area (Always Visible Above the Fold!) */}
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+            {errorMessage && (
+              <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-2.5 text-xs font-semibold flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                  <span>{errorMessage}</span>
+                </div>
+                <button type="button" onClick={() => setErrorMessage(null)}>
+                  <X className="w-4 h-4 text-red-500" />
+                </button>
+              </div>
+            )}
+
+            {planningMode === 'progressive' ? (
+              <ProgressivePlanPanel
+                plans={progressivePlans}
+                selectedPlanIndex={selectedPlanIndex}
+                onSelectPlan={(idx) => {
+                  setSelectedPlanIndex(idx);
+                  setFocusedFriendIndex(null);
+                  setFitTrigger((n) => n + 1);
+                }}
+                focusedFriendIndex={focusedFriendIndex}
+                onFocusFriend={setFocusedFriendIndex}
+                onFocusStation={triggerFocusStation}
+                startTime={startTime}
+                isLoading={isPlanningProgressive}
+              />
+            ) : (
+              <div className="space-y-3">
+                {(selectedOption || isFetchingBreakdown || isAnalyzing) && (
+                  <MeetupDetailPanel
+                    breakdown={breakdown}
+                    isLoading={isFetchingBreakdown || isAnalyzing}
+                    focusedFriendIndex={focusedFriendIndex}
+                    onFocusFriend={setFocusedFriendIndex}
+                    onFocusStation={triggerFocusStation}
+                  />
+                )}
+                {options.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                      <Trophy className="w-3.5 h-3.5 text-indigo-600" />
+                      Ranked Hubs ({options.length})
+                    </div>
+                    {options.map((opt, i) => (
+                      <MeetupCard
+                        key={opt.meetup_station_id}
+                        option={opt}
+                        rank={i + 1}
+                        isSelected={selectedOption?.meetup_station_id === opt.meetup_station_id}
+                        onSelect={handleSelectOption}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* INTERACTIVE MAP VIEWPORT (Full screen behind bottom sheet on mobile, right canvas on desktop) */}
+        <main className="flex-1 min-h-0 relative w-full h-full">
+          {/* Floating Map Action Toast with Inline Rename & Undo */}
+          {mapNotice && (
+            <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md bg-slate-900/95 backdrop-blur text-white px-3 py-2 rounded-xl text-xs flex items-center justify-between gap-2 shadow-xl">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="font-semibold truncate">{mapNotice.message}</span>
+                {mapNotice.addedMemberIndex != null && friends[mapNotice.addedMemberIndex] && (
+                  <input
+                    type="text"
+                    value={friends[mapNotice.addedMemberIndex].name}
+                    onChange={(e) => handleRenameAddedMember(mapNotice.addedMemberIndex!, e.target.value)}
+                    placeholder="Name..."
+                    className="w-20 px-1.5 py-0.5 text-[11px] bg-slate-800 border border-slate-600 rounded text-white focus:outline-none focus:border-indigo-400"
+                    title="Rename newly added member"
+                  />
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {mapNotice.undoFriends && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prev = mapNotice.undoFriends!;
+                      setFriends(prev);
+                      setMapNotice(null);
+                      syncRoutesIfReady(prev, destinationId, includeUnderConstruction, planningMode, false);
+                    }}
+                    className="px-2 py-0.5 bg-slate-700 hover:bg-slate-600 rounded-lg font-bold flex items-center gap-1"
+                  >
+                    <Undo2 className="w-3 h-3" />
+                    Undo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMapNotice(null)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Mobile inline error banner above map */}
+          {errorMessage && (
+            <div className="lg:hidden absolute top-12 left-3 right-3 z-30 bg-red-600 text-white px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 shadow-lg">
+              <span className="truncate">{errorMessage}</span>
+              <button type="button" onClick={() => setErrorMessage(null)}>
+                <X className="w-4 h-4 shrink-0" />
+              </button>
+            </div>
+          )}
+
+          <MetroMap
+            stations={stations}
+            edges={edges}
+            friends={friends}
+            destinationId={destinationId}
+            options={options}
+            selectedOption={selectedOption}
+            breakdown={planningMode === 'single_hub' ? breakdown : null}
+            activeProgressivePlan={activeProgressivePlan}
+            focusedFriendIndex={focusedFriendIndex}
+            clickMode={clickMode}
+            includeUnderConstruction={includeUnderConstruction}
+            focusTarget={focusTarget}
+            fitTrigger={fitTrigger}
+            onChangeClickMode={setClickMode}
+            onAddMemberAtStation={handleAddMemberAtStation}
+            onAssignFriendOrigin={handleAssignFriendOrigin}
+            onSetDestination={handleSetDestination}
+            onSelectMeetupOption={handleSelectOption}
+            onInspectMeetupAtStation={handleInspectMeetupAtStation}
+            onToggleUnderConstruction={handleToggleUnderConstruction}
+          />
+        </main>
+
+        {/* MOBILE-FIRST BOTTOM SHEET (Visible < lg) */}
+        <section
+          className={`lg:hidden shrink-0 bg-white border-t border-slate-200 rounded-t-2xl shadow-[0_-8px_30px_rgba(15,23,42,0.12)] z-30 flex flex-col transition-all duration-200 ${
+            mobileSnap === 'min'
+              ? 'h-[88px]'
+              : mobileSnap === 'peek'
+              ? 'h-[42dvh]'
+              : 'h-[72dvh]'
+          }`}
+        >
+          {/* Sheet Handle & Navigation Tabs */}
+          <div className="px-3 pt-1.5 pb-2 border-b border-slate-100 shrink-0 space-y-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setMobileSnap((s) => (s === 'peek' ? 'full' : s === 'full' ? 'min' : 'peek'))
+              }
+              className="w-full flex flex-col items-center gap-1 py-0.5"
+              aria-label="Toggle bottom sheet height"
+            >
+              <span className="w-10 h-1 rounded-full bg-slate-300" />
+              <div className="w-full flex items-center justify-between text-[11px] font-bold text-slate-600">
+                <span className="truncate text-left">
+                  {activeProgressivePlan
+                    ? activeProgressivePlan.plan_title
+                    : selectedOption
+                    ? `Via ${selectedOption.meetup_station_name} → ${destinationName}`
+                    : `${friends.length} members → ${destinationName}`}
+                </span>
+                <span className="text-indigo-600 flex items-center gap-0.5 shrink-0 ml-2">
+                  {mobileSnap === 'min' ? (
+                    <>
+                      Open <ChevronUp className="w-3.5 h-3.5" />
+                    </>
+                  ) : mobileSnap === 'peek' ? (
+                    <>
+                      Expand <ChevronUp className="w-3.5 h-3.5" />
+                    </>
+                  ) : (
+                    <>
+                      Map <ChevronDown className="w-3.5 h-3.5" />
+                    </>
+                  )}
+                </span>
+              </div>
+            </button>
+
+            {mobileSnap !== 'min' && (
+              <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileTab('plan');
+                    if (planningMode !== 'progressive') handleModeSwitch('progressive');
+                  }}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 ${
+                    mobileTab === 'plan'
+                      ? 'bg-white text-emerald-700 shadow-sm'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  <Route className="w-3.5 h-3.5" />
+                  Join Plan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileTab('group')}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 ${
+                    mobileTab === 'group'
+                      ? 'bg-white text-indigo-700 shadow-sm'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  Group ({friends.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileTab('hubs');
+                    if (planningMode !== 'single_hub') handleModeSwitch('single_hub');
+                  }}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 ${
+                    mobileTab === 'hubs'
+                      ? 'bg-white text-indigo-700 shadow-sm'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  1-Hub ({options.length})
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Mobile Sheet Scrollable Body */}
+          {mobileSnap !== 'min' && (
+            <div className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-3">
+              {mobileTab === 'plan' && (
+                <ProgressivePlanPanel
+                  plans={progressivePlans}
+                  selectedPlanIndex={selectedPlanIndex}
+                  onSelectPlan={(idx) => {
+                    setSelectedPlanIndex(idx);
+                    setFocusedFriendIndex(null);
+                    setFitTrigger((n) => n + 1);
+                  }}
+                  focusedFriendIndex={focusedFriendIndex}
+                  onFocusFriend={setFocusedFriendIndex}
+                  onFocusStation={(id) => {
+                    triggerFocusStation(id);
+                    setMobileSnap('peek');
+                  }}
+                  startTime={startTime}
+                  isLoading={isPlanningProgressive}
+                />
+              )}
+
+              {mobileTab === 'group' && (
+                <div className="space-y-4">
+                  <FriendInputList
+                    friends={friends}
+                    stations={stations}
+                    onChange={handleFriendsChange}
+                    pickingFriendIndex={clickMode.type === 'pick_origin' ? clickMode.friendIndex : null}
+                    onPickFromMap={(index) => {
+                      setClickMode(
+                        clickMode.type === 'pick_origin' && clickMode.friendIndex === index
+                          ? { type: 'add_member' }
+                          : { type: 'pick_origin', friendIndex: index }
+                      );
+                      setMobileSnap('min');
+                    }}
+                    onFocusStation={(id) => {
+                      triggerFocusStation(id);
+                      setMobileSnap('peek');
+                    }}
+                  />
+
+                  <DestinationSelect
+                    stations={stations}
+                    value={destinationId}
+                    onChange={handleDestinationChange}
+                    isPickingOnMap={clickMode.type === 'set_destination'}
+                    onPickFromMap={() => {
+                      setClickMode(
+                        clickMode.type === 'set_destination'
+                          ? { type: 'add_member' }
+                          : { type: 'set_destination' }
+                      );
+                      setMobileSnap('min');
+                    }}
+                    onFocusStation={(id) => {
+                      triggerFocusStation(id);
+                      setMobileSnap('peek');
+                    }}
+                  />
+                </div>
+              )}
+
+              {mobileTab === 'hubs' && (
+                <div className="space-y-3">
+                  {(selectedOption || isFetchingBreakdown || isAnalyzing) && (
+                    <MeetupDetailPanel
+                      breakdown={breakdown}
+                      isLoading={isFetchingBreakdown || isAnalyzing}
+                      focusedFriendIndex={focusedFriendIndex}
+                      onFocusFriend={setFocusedFriendIndex}
+                      onFocusStation={triggerFocusStation}
+                    />
+                  )}
+                  {options.map((opt, i) => (
+                    <MeetupCard
+                      key={opt.meetup_station_id}
+                      option={opt}
+                      rank={i + 1}
+                      isSelected={selectedOption?.meetup_station_id === opt.meetup_station_id}
+                      onSelect={handleSelectOption}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export default App;

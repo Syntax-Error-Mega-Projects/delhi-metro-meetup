@@ -1,0 +1,46 @@
+import { ProgressivePlan } from '../types';
+
+/**
+ * Formats an offset in minutes relative to a "HH:MM" 24-hour start time string.
+ * If startTimeStr is empty or invalid, falls back to "+Xm".
+ */
+export function formatClockOffset(startTimeStr: string, offsetMin: number): string {
+  const rounded = Math.round(offsetMin);
+  if (!startTimeStr || !/^\d{2}:\d{2}$/.test(startTimeStr)) {
+    return rounded <= 0 ? '0m' : `+${rounded}m`;
+  }
+  const [hh, mm] = startTimeStr.split(':').map(Number);
+  const totalMins = hh * 60 + mm + rounded;
+  const norm = ((totalMins % 1440) + 1440) % 1440;
+  const h24 = Math.floor(norm / 60);
+  const m = norm % 60;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
+}
+
+export function getDefaultStartTime(): string {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function buildShareablePlanText(plan: ProgressivePlan, startTimeStr: string): string {
+  const lines: string[] = [
+    `🚇 Delhi Metro Meetup → ${plan.destination_station.name}`,
+    `Plan: ${plan.plan_title}`,
+    '',
+    '📍 Join Timeline:',
+    ...plan.merge_events.map(
+      (ev) => `  ${ev.step_number}. ${ev.description} (${formatClockOffset(startTimeStr, ev.at_clock_min)})`
+    ),
+    '',
+    '👤 Member Timings:',
+    ...plan.person_itineraries.map(
+      (it) =>
+        `  • ${it.friend_name}: Leave ${formatClockOffset(startTimeStr, it.recommended_leave_at_min)} from ${it.origin_station_name} → joins at ${it.join_station_name} (${Math.round(it.total_ride_time_min)}m ride${it.detour_min === 0 ? ', no U-turn' : ''})`
+    ),
+  ];
+  return lines.join('\n');
+}
