@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ProgressivePlan } from '../types';
+import React, { useMemo, useState } from 'react';
+import { ProgressivePlan, Station, TrackSegment } from '../types';
 import { LineBadge } from './LineBadge';
 import { getFriendColor } from '../constants/lines';
 import { buildShareablePlanText, formatClockOffset } from '../utils/time';
@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clock,
   Copy,
@@ -26,8 +27,148 @@ interface ProgressivePlanPanelProps {
   onFocusFriend: (index: number | null) => void;
   onFocusStation: (stationId: string) => void;
   onViewMap?: () => void;
+  edges?: TrackSegment[];
   startTime: string;
   isLoading?: boolean;
+}
+
+interface MilestoneSegment {
+  fromStation: Station;
+  toStation: Station;
+  fromRole: string;
+  lineLabel: string;
+  isJoinPoint: boolean;
+  isWalkway: boolean;
+  travelTimeMin: number;
+  betweenStations: Station[];
+}
+
+function resolveBestHopEdges(
+  path: Station[],
+  edges: TrackSegment[]
+): Array<{ line: string; time: number }> {
+  if (path.length < 2) return [];
+
+  const pairMap = new Map<string, Array<{ line: string; time: number }>>();
+  for (const e of edges) {
+    const k1 = `${e.source_station_id}__${e.target_station_id}`;
+    const k2 = `${e.target_station_id}__${e.source_station_id}`;
+    const entry = { line: e.line, time: e.travel_time_min };
+    if (!pairMap.has(k1)) pairMap.set(k1, []);
+    if (!pairMap.has(k2)) pairMap.set(k2, []);
+    pairMap.get(k1)!.push(entry);
+    pairMap.get(k2)!.push(entry);
+  }
+
+  type DPState = {
+    cost: number;
+    line: string;
+    chosen: Array<{ line: string; time: number }>;
+  };
+
+  let states: DPState[] = [{ cost: 0, line: '', chosen: [] }];
+
+  for (let i = 0; i < path.length - 1; i++) {
+    const u = path[i].id;
+    const v = path[i + 1].id;
+    const candidates = pairMap.get(`${u}__${v}`);
+    const hops =
+      candidates && candidates.length > 0
+        ? candidates
+        : [{ line: path[i].line.split('/')[0]?.trim() || 'Metro', time: 2.2 }];
+
+    const bestByLine = new Map<string, DPState>();
+    for (const prev of states) {
+      for (const h of hops) {
+        const penalty =
+          !prev.line || h.line === 'Walkway' || prev.line === h.line ? 0 : 5.0;
+        const nextCost = prev.cost + h.time + penalty;
+        const existing = bestByLine.get(h.line);
+        if (!existing || nextCost < existing.cost) {
+          bestByLine.set(h.line, {
+            cost: nextCost,
+            line: h.line,
+            chosen: [...prev.chosen, h],
+          });
+        }
+      }
+    }
+    states = Array.from(bestByLine.values());
+  }
+
+  let best = states[0];
+  for (const s of states) {
+    if (s.cost < best.cost) best = s;
+  }
+  return best?.chosen || [];
+}
+
+function buildMilestoneSegments(
+  path: Station[],
+  joinStationId: string,
+  mergeStationIds: Set<string>,
+  edges: TrackSegment[],
+  fallbackTotalMin: number
+): MilestoneSegment[] {
+  if (path.length < 2) return [];
+  const hopEdges = resolveBestHopEdges(path, edges);
+  const totalMeasured = hopEdges.reduce((acc, h) => acc + h.time, 0);
+  const scale = totalMeasured > 0 && fallbackTotalMin > 0 ? 1 : 1;
+
+  const milestoneIndices: number[] = [0];
+  for (let i = 1; i < path.length - 1; i++) {
+    const lineChanged = hopEdges[i] && hopEdges[i - 1] && hopEdges[i].line !== hopEdges[i - 1].line;
+    const isMerge = path[i].id === joinStationId || mergeStationIds.has(path[i].id);
+    if (lineChanged || isMerge) {
+      milestoneIndices.push(i);
+    }
+  }
+  milestoneIndices.push(path.length - 1);
+
+  const segments: MilestoneSegment[] = [];
+  for (let k = 0; k < milestoneIndices.length - 1; k++) {
+    const startIdx = milestoneIndices[k];
+    const endIdx = milestoneIndices[k + 1];
+    let sumMin = 0;
+    for (let h = startIdx; h < endIdx; h++) {
+      sumMin += (hopEdges[h]?.time ?? 2.2) * scale;
+    }
+
+    const firstHopLine = hopEdges[startIdx]?.line || path[startIdx].line;
+    const isWalk = firstHopLine === 'Walkway';
+    const isJoin =
+      startIdx > 0 && (path[startIdx].id === joinStationId || mergeStationIds.has(path[startIdx].id));
+    const lineSwitchedHere =
+      startIdx > 0 && hopEdges[startIdx] && hopEdges[startIdx - 1] && hopEdges[startIdx].line !== hopEdges[startIdx - 1].line;
+
+    let fromRole = '';
+    if (startIdx === 0) {
+      fromRole = `Start • ${firstHopLine}`;
+    } else if (isWalk) {
+      fromRole = 'Walkway transfer';
+    } else if (isJoin && lineSwitchedHere) {
+      fromRole = `Join & change to ${firstHopLine}`;
+    } else if (isJoin) {
+      fromRole = 'Group join point';
+    } else if (lineSwitchedHere) {
+      fromRole = `Switch to ${firstHopLine}`;
+    } else {
+      fromRole = firstHopLine;
+    }
+
+    segments.push({
+      fromStation: path[startIdx],
+      toStation: path[endIdx],
+      fromRole,
+      lineLabel: firstHopLine,
+      isJoinPoint: isJoin,
+      isWalkway: isWalk,
+      travelTimeMin: sumMin,
+      betweenStations: path.slice(startIdx + 1, endIdx),
+    });
+  }
+
+  return segments;
 }
 
 export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
@@ -38,11 +179,33 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
   onFocusFriend,
   onFocusStation,
   onViewMap,
+  edges = [],
   startTime,
   isLoading,
 }) => {
   const [expandedFriend, setExpandedFriend] = useState<number | null>(null);
+  const [expandedSegments, setExpandedSegments] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState(false);
+
+  const activePlan =
+    plans.length > 0 ? plans[Math.min(selectedPlanIndex, plans.length - 1)] : null;
+
+  const mergeStationsByMember = useMemo(() => {
+    const map = new Map<number, Set<string>>();
+    if (!activePlan) return map;
+    for (const ev of activePlan.merge_events) {
+      for (const mIdx of ev.combined_member_indices) {
+        if (!map.has(mIdx)) map.set(mIdx, new Set());
+        map.get(mIdx)!.add(ev.station.id);
+      }
+    }
+    return map;
+  }, [activePlan]);
+
+  const toggleSegmentBetween = (friendIndex: number, segIdx: number) => {
+    const key = `${friendIndex}__${segIdx}`;
+    setExpandedSegments((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   if (isLoading) {
     return (
@@ -55,8 +218,7 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
     );
   }
 
-  if (plans.length === 0) return null;
-  const activePlan = plans[Math.min(selectedPlanIndex, plans.length - 1)];
+  if (!activePlan) return null;
 
   const handleCopyShare = async () => {
     try {
@@ -285,7 +447,7 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
               </div>
 
               {isExpanded && (
-                <div className="px-3 py-2 bg-slate-50/70 dark:bg-slate-950/60 space-y-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="px-3 py-2.5 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5 border-t border-slate-100 dark:border-slate-800">
                   <div className="flex flex-wrap items-center gap-1">
                     {it.lines_used.map((ln, lIdx) => (
                       <LineBadge key={lIdx} line={ln} size="sm" />
@@ -298,26 +460,134 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1">
-                    {it.full_path_stations.map((st, sIdx) => (
-                      <React.Fragment key={`${st.id}-${sIdx}`}>
-                        <button
-                          type="button"
-                          onClick={() => onFocusStation(st.id)}
-                          className={`text-[11px] px-1.5 py-0.5 rounded border transition-colors ${
-                            st.id === it.join_station_id
-                              ? 'bg-indigo-600 text-white border-indigo-600 font-bold'
-                              : 'bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
-                          }`}
-                        >
-                          {st.name}
-                        </button>
-                        {sIdx < it.full_path_stations.length - 1 && (
-                          <span className="text-slate-300 dark:text-slate-600 text-xs">→</span>
-                        )}
-                      </React.Fragment>
-                    ))}
-                  </div>
+                  {/* Intersection-only timeline with light-font time in between + small arrow to reveal intermediate stops */}
+                  {(() => {
+                    const segs = buildMilestoneSegments(
+                      it.full_path_stations,
+                      it.join_station_id,
+                      mergeStationsByMember.get(it.friend_index) || new Set<string>(),
+                      edges,
+                      it.total_ride_time_min
+                    );
+                    if (segs.length === 0) return null;
+                    const finalStation = segs[segs.length - 1].toStation;
+
+                    return (
+                      <div className="pt-1 space-y-0.5">
+                        {segs.map((seg, sIdx) => {
+                          const segKey = `${it.friend_index}__${sIdx}`;
+                          const showBetween = Boolean(expandedSegments[segKey]);
+                          const hasBetween = seg.betweenStations.length > 0;
+                          const isStart = sIdx === 0;
+
+                          return (
+                            <div key={`${seg.fromStation.id}-${sIdx}`}>
+                              {/* Start or Intersection Node Row */}
+                              <div className="flex items-center justify-between gap-2 py-0.5">
+                                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                                  <span
+                                    className={`w-2.5 h-2.5 rounded-full shrink-0 border-2 border-white dark:border-slate-900 shadow-sm ${
+                                      seg.isJoinPoint
+                                        ? 'bg-indigo-600'
+                                        : isStart
+                                        ? 'bg-slate-700 dark:bg-slate-300'
+                                        : 'bg-amber-500'
+                                    }`}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => onFocusStation(seg.fromStation.id)}
+                                    className={`text-xs font-bold leading-snug text-left hover:underline ${
+                                      seg.isJoinPoint
+                                        ? 'text-indigo-700 dark:text-indigo-300'
+                                        : 'text-slate-800 dark:text-slate-100'
+                                    }`}
+                                  >
+                                    {seg.fromStation.name}
+                                  </button>
+                                  <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                                    {seg.fromRole}
+                                  </span>
+                                </div>
+
+                                {hasBetween && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSegmentBetween(it.friend_index, sIdx)}
+                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold inline-flex items-center gap-0.5 shrink-0 transition-colors ${
+                                      showBetween
+                                        ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'
+                                        : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                                    }`}
+                                    title={
+                                      showBetween
+                                        ? 'Hide stations in between'
+                                        : `Show ${seg.betweenStations.length} stations between ${seg.fromStation.name} and ${seg.toStation.name}`
+                                    }
+                                    aria-label="Toggle stations in between"
+                                  >
+                                    {showBetween ? (
+                                      <ChevronDown className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <ChevronRight className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* Vertical Connector with Light-Font Duration in Between + Expandable Stations */}
+                              <div className="ml-[4.5px] pl-3.5 border-l-2 border-dashed border-slate-200 dark:border-slate-700 py-1.5 space-y-1.5">
+                                <div className="text-[11px] font-normal text-slate-400 dark:text-slate-500 leading-tight">
+                                  {Math.round(seg.travelTimeMin)} min
+                                  {seg.isWalkway
+                                    ? ' walk'
+                                    : hasBetween
+                                    ? ` • ${seg.betweenStations.length + 1} stops`
+                                    : ' • next stop'}
+                                </div>
+
+                                {hasBetween && showBetween && (
+                                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                    {seg.betweenStations.map((st, bIdx) => (
+                                      <React.Fragment key={`${st.id}-${bIdx}`}>
+                                        <button
+                                          type="button"
+                                          onClick={() => onFocusStation(st.id)}
+                                          className="text-[10.5px] px-1.5 py-0.5 rounded border bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 transition-colors"
+                                        >
+                                          {st.name}
+                                        </button>
+                                        {bIdx < seg.betweenStations.length - 1 && (
+                                          <span className="text-slate-300 dark:text-slate-600 text-[10px]">
+                                            →
+                                          </span>
+                                        )}
+                                      </React.Fragment>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {/* Final Destination Stop */}
+                        <div className="flex items-center gap-2 py-0.5">
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-emerald-600 border-2 border-white dark:border-slate-900 shadow-sm" />
+                          <button
+                            type="button"
+                            onClick={() => onFocusStation(finalStation.id)}
+                            className="text-xs font-bold text-emerald-700 dark:text-emerald-400 leading-snug text-left hover:underline"
+                          >
+                            {finalStation.name}
+                          </button>
+                          <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                            Destination
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>

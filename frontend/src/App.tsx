@@ -547,6 +547,7 @@ function App() {
                 focusedFriendIndex={focusedFriendIndex}
                 onFocusFriend={setFocusedFriendIndex}
                 onFocusStation={triggerFocusStation}
+                edges={edges}
                 startTime={startTime}
                 isLoading={isPlanningProgressive}
               />
@@ -799,6 +800,7 @@ function App() {
                       setMobilePanelOpen(false);
                     }}
                     onViewMap={() => setMobilePanelOpen(false)}
+                    edges={edges}
                     startTime={startTime}
                     isLoading={isPlanningProgressive}
                   />
