@@ -46,7 +46,8 @@ interface StoredOtpProof {
   exp: number;
 }
 
-interface StoredUser extends UserProfile {
+interface StoredUser extends Omit<UserProfile, 'id'> {
+  id: number;
   password_hash: string;
 }
 

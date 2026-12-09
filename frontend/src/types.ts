@@ -175,7 +175,7 @@ export interface ProgressivePlan {
 }
 
 export interface UserProfile {
-  id: number;
+  id: number | string;
   name: string;
   email: string;
   phone: string;

@@ -31,6 +31,27 @@ import {
   planProgressiveMeetupLocal,
 } from '../utils/localRouting';
 import {
+  clearUserHistorySupabase,
+  deleteUserHistoryItemSupabase,
+  deleteUserMemberSupabase,
+  getMeSupabase,
+  getUserHistorySupabase,
+  getUserMembersSupabase,
+  hasActiveSupabaseSession,
+  isSupabaseConfigured,
+  loginSupabase,
+  logoutSupabase,
+  registerSupabase,
+  requestAuthOtpSupabase,
+  resetPasswordSupabase,
+  saveUserHistorySupabase,
+  saveUserMemberSupabase,
+  SupabaseApiError,
+  updateMeSupabase,
+  verifyAuthOtpSupabase,
+} from '../utils/supabaseClient';
+
+import {
   clearUserHistoryLocal,
   deleteUserHistoryItemLocal,
   deleteUserMemberLocal,
@@ -122,6 +143,17 @@ async function runLocalCall<T>(localCall: () => T | Promise<T>): Promise<T> {
     return await localCall();
   } catch (err) {
     if (err instanceof LocalAuthError) {
+      throw new ApiError(err.message, err.status);
+    }
+    throw err;
+  }
+}
+
+async function runSupabaseCall<T>(supaCall: () => Promise<T>): Promise<T> {
+  try {
+    return await supaCall();
+  } catch (err) {
+    if (err instanceof SupabaseApiError) {
       throw new ApiError(err.message, err.status);
     }
     throw err;
@@ -232,7 +264,17 @@ function authHeaders(): Record<string, string> {
     : { 'Content-Type': 'application/json' };
 }
 
+export async function hasStoredSession(): Promise<boolean> {
+  if (isSupabaseConfigured()) {
+    return hasActiveSupabaseSession();
+  }
+  return Boolean(getStoredAuthToken());
+}
+
 export async function requestAuthOtp(payload: OtpRequestPayload): Promise<OtpRequestResponse> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => requestAuthOtpSupabase(payload));
+  }
   return withFallback(
     async () => {
       const res = await fetch(`${API_BASE}/auth/otp/request`, {
@@ -247,6 +289,9 @@ export async function requestAuthOtp(payload: OtpRequestPayload): Promise<OtpReq
 }
 
 export async function verifyAuthOtp(payload: OtpVerifyPayload): Promise<OtpVerifyResponse> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => verifyAuthOtpSupabase(payload));
+  }
   return withFallback(
     async () => {
       const res = await fetch(`${API_BASE}/auth/otp/verify`, {
@@ -264,6 +309,9 @@ export async function registerUser(
   payload: RegisterRequest,
   rememberMe = true
 ): Promise<AuthResponse> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => registerSupabase(payload, rememberMe));
+  }
   const data = await withFallback(
     async () => {
       const res = await fetch(`${API_BASE}/auth/register`, {
@@ -283,6 +331,9 @@ export async function resetPasswordWithOtp(
   payload: ResetPasswordRequest,
   rememberMe = true
 ): Promise<AuthResponse> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => resetPasswordSupabase(payload, rememberMe));
+  }
   const data = await withFallback(
     async () => {
       const res = await fetch(`${API_BASE}/auth/reset-password`, {
@@ -302,6 +353,9 @@ export async function loginUser(
   payload: LoginRequest,
   rememberMe = true
 ): Promise<AuthResponse> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => loginSupabase(payload, rememberMe));
+  }
   const data = await withFallback(
     async () => {
       const res = await fetch(`${API_BASE}/auth/login`, {
@@ -318,10 +372,16 @@ export async function loginUser(
 }
 
 export function logoutUser(): void {
+  if (isSupabaseConfigured()) {
+    logoutSupabase();
+  }
   setStoredAuthToken(null);
 }
 
 export async function fetchCurrentUser(): Promise<UserProfile> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => getMeSupabase());
+  }
   const token = getStoredAuthToken();
   return withFallback(
     async () => {
@@ -335,6 +395,9 @@ export async function fetchCurrentUser(): Promise<UserProfile> {
 }
 
 export async function updateCurrentUser(payload: UpdateProfileRequest): Promise<UserProfile> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => updateMeSupabase(payload));
+  }
   const token = getStoredAuthToken();
   return withFallback(
     async () => {
@@ -350,6 +413,9 @@ export async function updateCurrentUser(payload: UpdateProfileRequest): Promise<
 }
 
 export async function fetchSearchHistory(): Promise<SearchHistoryItem[]> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => getUserHistorySupabase());
+  }
   const token = getStoredAuthToken();
   return withFallback(
     async () => {
@@ -365,6 +431,9 @@ export async function fetchSearchHistory(): Promise<SearchHistoryItem[]> {
 export async function recordSearchHistory(
   payload: SearchHistoryCreate
 ): Promise<SearchHistoryCreateResponse> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => saveUserHistorySupabase(payload));
+  }
   const token = getStoredAuthToken();
   return withFallback(
     async () => {
@@ -380,6 +449,9 @@ export async function recordSearchHistory(
 }
 
 export async function deleteSearchHistoryItem(itemId: number): Promise<void> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => deleteUserHistoryItemSupabase(itemId));
+  }
   const token = getStoredAuthToken();
   await withFallback(
     async () => {
@@ -394,6 +466,9 @@ export async function deleteSearchHistoryItem(itemId: number): Promise<void> {
 }
 
 export async function clearAllSearchHistory(): Promise<void> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => clearUserHistorySupabase());
+  }
   const token = getStoredAuthToken();
   await withFallback(
     async () => {
@@ -408,6 +483,9 @@ export async function clearAllSearchHistory(): Promise<void> {
 }
 
 export async function fetchSavedMembers(): Promise<SavedMemberItem[]> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => getUserMembersSupabase());
+  }
   const token = getStoredAuthToken();
   return withFallback(
     async () => {
@@ -424,6 +502,9 @@ export async function upsertSavedMember(
   memberName: string,
   stationId: string
 ): Promise<SavedMemberItem[]> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => saveUserMemberSupabase(memberName, stationId));
+  }
   const token = getStoredAuthToken();
   return withFallback(
     async () => {
@@ -439,6 +520,9 @@ export async function upsertSavedMember(
 }
 
 export async function deleteSavedMember(memberId: number): Promise<void> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => deleteUserMemberSupabase(memberId));
+  }
   const token = getStoredAuthToken();
   await withFallback(
     async () => {

@@ -296,7 +296,7 @@ function App() {
         const [s, e] = await Promise.all([api.fetchStations(), api.fetchEdges()]);
         setStations(s);
         setEdges(e);
-        if (api.getStoredAuthToken()) {
+        if (await api.hasStoredSession()) {
           await loadUserWorkspaceData();
         }
       } catch (err) {
