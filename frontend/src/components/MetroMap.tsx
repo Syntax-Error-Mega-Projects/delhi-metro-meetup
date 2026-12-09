@@ -212,6 +212,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [viewBox, setViewBox] = useState<ViewBox>({ x: 0, y: 0, w: MAP_W, h: MAP_H });
+  const viewBoxRef = useRef<ViewBox>({ x: 0, y: 0, w: MAP_W, h: MAP_H });
   const [hoveredStation, setHoveredStation] = useState<Station | null>(null);
   const [inspectedStation, setInspectedStation] = useState<Station | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -221,13 +222,40 @@ export const MetroMap: React.FC<MetroMapProps> = ({
   const [showAllLabels, setShowAllLabels] = useState<'auto' | 'all'>('auto');
   const [assignFriendTarget, setAssignFriendTarget] = useState<number>(0);
 
-  const dragRef = useRef<{
-    active: boolean;
+  const pointersRef = useRef<Map<number, { x: number; y: number; type: string }>>(new Map());
+  const gestureRef = useRef<{
+    mode: 'none' | 'pan' | 'pinch';
     moved: boolean;
     startX: number;
     startY: number;
     startVb: ViewBox;
-  }>({ active: false, moved: false, startX: 0, startY: 0, startVb: { x: 0, y: 0, w: MAP_W, h: MAP_H } });
+    pinchStartDist: number;
+    pinchWorldMidX: number;
+    pinchWorldMidY: number;
+  }>({
+    mode: 'none',
+    moved: false,
+    startX: 0,
+    startY: 0,
+    startVb: { x: 0, y: 0, w: MAP_W, h: MAP_H },
+    pinchStartDist: 1,
+    pinchWorldMidX: MAP_W / 2,
+    pinchWorldMidY: MAP_H / 2,
+  });
+
+  const applyViewBox = useCallback((next: ViewBox) => {
+    const el = containerRef.current;
+    const aspect = el && el.clientHeight > 0 ? el.clientWidth / el.clientHeight : next.w / Math.max(next.h, 1);
+    const minW = 200;
+    const maxW = Math.max(MAP_W * 1.28, MAP_H * 1.28 * aspect);
+    const w = Math.min(maxW, Math.max(minW, next.w));
+    const h = w / Math.max(aspect, 0.1);
+    const cx = Math.min(MAP_W + 140, Math.max(-140, next.x + next.w / 2));
+    const cy = Math.min(MAP_H + 140, Math.max(-140, next.y + next.h / 2));
+    const clamped: ViewBox = { x: cx - w / 2, y: cy - h / 2, w, h };
+    viewBoxRef.current = clamped;
+    setViewBox(clamped);
+  }, []);
 
   const stationById = useMemo(() => {
     const map = new Map<string, Station>();
@@ -270,13 +298,13 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
-    setViewBox({
+    applyViewBox({
       x: cx - vw / 2,
       y: cy - vh / 2,
       w: vw,
       h: vh,
     });
-  }, []);
+  }, [applyViewBox]);
 
   const resetFullView = useCallback(() => {
     fitBounds(40, 40, MAP_W - 40, MAP_H - 40, 40);
@@ -285,6 +313,26 @@ export const MetroMap: React.FC<MetroMapProps> = ({
   useEffect(() => {
     resetFullView();
   }, [resetFullView]);
+
+  // Keep SVG viewBox aspect ratio locked to container size (critical on mobile bottom sheet open/close)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry || entry.contentRect.width <= 0 || entry.contentRect.height <= 0) return;
+      const cur = viewBoxRef.current;
+      const newAspect = entry.contentRect.width / entry.contentRect.height;
+      const curAspect = cur.w / Math.max(cur.h, 1);
+      if (Math.abs(newAspect - curAspect) < 0.005) return;
+      const cx = cur.x + cur.w / 2;
+      const cy = cur.y + cur.h / 2;
+      const nextH = cur.w / newAspect;
+      applyViewBox({ x: cx - cur.w / 2, y: cy - nextH / 2, w: cur.w, h: nextH });
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [applyViewBox]);
 
   const fitActiveSelection = useCallback(() => {
     const pts: Array<{ x: number; y: number }> = [];
@@ -331,16 +379,16 @@ export const MetroMap: React.FC<MetroMapProps> = ({
       if (st.map_x == null || st.map_y == null) return;
       const el = containerRef.current;
       const aspect = (el?.clientWidth || 900) / Math.max(el?.clientHeight || 650, 1);
-      const targetW = Math.min(viewBox.w, minZoomWidth);
+      const targetW = Math.min(viewBoxRef.current.w, minZoomWidth);
       const targetH = targetW / aspect;
-      setViewBox({
+      applyViewBox({
         x: st.map_x - targetW / 2,
         y: st.map_y - targetH / 2,
         w: targetW,
         h: targetH,
       });
     },
-    [viewBox.w]
+    [applyViewBox]
   );
 
   useEffect(() => {
@@ -642,70 +690,212 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
   const zoomScale = MAP_W / viewBox.w;
 
-  const zoomBy = (factor: number, clientX?: number, clientY?: number) => {
-    const el = containerRef.current;
-    const rect = el?.getBoundingClientRect();
-    const relX = clientX != null && rect ? (clientX - rect.left) / rect.width : 0.5;
-    const relY = clientY != null && rect ? (clientY - rect.top) / rect.height : 0.5;
-
-    setViewBox((prev) => {
-      const nextW = Math.min(MAP_W * 1.25, Math.max(280, prev.w * factor));
+  const zoomBy = useCallback(
+    (factor: number, clientX?: number, clientY?: number) => {
+      const el = containerRef.current;
+      const rect = el?.getBoundingClientRect();
+      const relX = clientX != null && rect ? (clientX - rect.left) / Math.max(rect.width, 1) : 0.5;
+      const relY = clientY != null && rect ? (clientY - rect.top) / Math.max(rect.height, 1) : 0.5;
+      const prev = viewBoxRef.current;
+      const nextW = prev.w * factor;
       const actualFactor = nextW / prev.w;
       const nextH = prev.h * actualFactor;
       const focusX = prev.x + prev.w * relX;
       const focusY = prev.y + prev.h * relY;
-      return {
+      applyViewBox({
         x: focusX - nextW * relX,
         y: focusY - nextH * relY,
         w: nextW,
         h: nextH,
-      };
-    });
-  };
+      });
+    },
+    [applyViewBox]
+  );
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 0.84 : 1.18;
-    zoomBy(factor, e.clientX, e.clientY);
-  };
+  // Non-passive wheel & mobile pinch/Safari gesture guards
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 0.85 : 1.18;
+      zoomBy(factor, e.clientX, e.clientY);
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 2 || gestureRef.current.moved) {
+        e.preventDefault();
+      }
+    };
+
+    const onGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('gesturestart', onGesture, { passive: false });
+    el.addEventListener('gesturechange', onGesture, { passive: false });
+
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('gesturestart', onGesture);
+      el.removeEventListener('gesturechange', onGesture);
+    };
+  }, [zoomBy]);
+
+  const initPinchGesture = useCallback((el: HTMLDivElement) => {
+    const pts = Array.from(pointersRef.current.values());
+    if (pts.length < 2) return;
+    const p1 = pts[0];
+    const p2 = pts[1];
+    const rect = el.getBoundingClientRect();
+    const dist = Math.max(Math.hypot(p2.x - p1.x, p2.y - p1.y), 12);
+    const midX = (p1.x + p2.x) / 2;
+    const midY = (p1.y + p2.y) / 2;
+    const relX = (midX - rect.left) / Math.max(rect.width, 1);
+    const relY = (midY - rect.top) / Math.max(rect.height, 1);
+    const curVb = viewBoxRef.current;
+
+    gestureRef.current = {
+      mode: 'pinch',
+      moved: true,
+      startX: midX,
+      startY: midY,
+      startVb: curVb,
+      pinchStartDist: dist,
+      pinchWorldMidX: curVb.x + curVb.w * relX,
+      pinchWorldMidY: curVb.y + curVb.h * relY,
+    };
+  }, []);
+
+  // Track active pointer moves & lifts on window so two-finger pinch never stalls at viewport edges
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      if (!pointersRef.current.has(e.pointerId)) return;
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+      const el = containerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const ptrCount = pointersRef.current.size;
+
+      if (ptrCount >= 2) {
+        const pts = Array.from(pointersRef.current.values());
+        const p1 = pts[0];
+        const p2 = pts[1];
+        if (gestureRef.current.mode !== 'pinch') {
+          initPinchGesture(el);
+          return;
+        }
+        const dist = Math.max(Math.hypot(p2.x - p1.x, p2.y - p1.y), 12);
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const g = gestureRef.current;
+        const scaleRatio = g.pinchStartDist / dist;
+        const nextW = g.startVb.w * scaleRatio;
+        const nextH = g.startVb.h * (nextW / g.startVb.w);
+        const relX = (midX - rect.left) / Math.max(rect.width, 1);
+        const relY = (midY - rect.top) / Math.max(rect.height, 1);
+        applyViewBox({
+          x: g.pinchWorldMidX - nextW * relX,
+          y: g.pinchWorldMidY - nextH * relY,
+          w: nextW,
+          h: nextH,
+        });
+        return;
+      }
+
+      if (ptrCount === 1 && gestureRef.current.mode === 'pan') {
+        const g = gestureRef.current;
+        const dx = e.clientX - g.startX;
+        const dy = e.clientY - g.startY;
+        const threshold = e.pointerType === 'touch' ? 9 : 4;
+        if (Math.hypot(dx, dy) > threshold) {
+          g.moved = true;
+        }
+        if (!g.moved) return;
+
+        applyViewBox({
+          ...g.startVb,
+          x: g.startVb.x - dx * (g.startVb.w / Math.max(rect.width, 1)),
+          y: g.startVb.y - dy * (g.startVb.h / Math.max(rect.height, 1)),
+        });
+      }
+    };
+
+    const onPointerEnd = (e: PointerEvent) => {
+      if (!pointersRef.current.has(e.pointerId)) return;
+      pointersRef.current.delete(e.pointerId);
+
+      if (pointersRef.current.size >= 2) {
+        const el = containerRef.current;
+        if (el) initPinchGesture(el);
+        return;
+      }
+
+      if (pointersRef.current.size === 1) {
+        // Transition smoothly from pinch back to 1-finger pan without click misfire
+        const [rem] = Array.from(pointersRef.current.values());
+        gestureRef.current = {
+          ...gestureRef.current,
+          mode: 'pan',
+          moved: true,
+          startX: rem.x,
+          startY: rem.y,
+          startVb: viewBoxRef.current,
+        };
+        return;
+      }
+
+      const wasMoved = gestureRef.current.moved;
+      gestureRef.current.mode = 'none';
+      if (wasMoved) {
+        window.setTimeout(() => {
+          if (pointersRef.current.size === 0) {
+            gestureRef.current.moved = false;
+          }
+        }, 60);
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerEnd);
+    window.addEventListener('pointercancel', onPointerEnd);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerEnd);
+      window.removeEventListener('pointercancel', onPointerEnd);
+    };
+  }, [applyViewBox, initPinchGesture]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
-    dragRef.current = {
-      active: true,
-      moved: false,
-      startX: e.clientX,
-      startY: e.clientY,
-      startVb: viewBox,
-    };
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!dragRef.current.active) return;
-    const dx = e.clientX - dragRef.current.startX;
-    const dy = e.clientY - dragRef.current.startY;
-    if (Math.hypot(dx, dy) > 4) {
-      dragRef.current.moved = true;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (pointersRef.current.size === 0) {
+      gestureRef.current.moved = false;
     }
-    if (!dragRef.current.moved) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
 
     const el = containerRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const { startVb } = dragRef.current;
-    setViewBox({
-      ...startVb,
-      x: startVb.x - dx * (startVb.w / Math.max(rect.width, 1)),
-      y: startVb.y - dy * (startVb.h / Math.max(rect.height, 1)),
-    });
-  };
 
-  const handlePointerUp = () => {
-    dragRef.current.active = false;
+    if (pointersRef.current.size >= 2) {
+      initPinchGesture(el);
+    } else {
+      gestureRef.current = {
+        ...gestureRef.current,
+        mode: 'pan',
+        moved: false,
+        startX: e.clientX,
+        startY: e.clientY,
+        startVb: viewBoxRef.current,
+      };
+    }
   };
 
   const handleStationActivate = (station: Station) => {
-    if (dragRef.current.moved) return;
+    if (gestureRef.current.moved) return;
 
     if (clickMode.type === 'add_member') {
       onAddMemberAtStation(station);
@@ -756,11 +946,12 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
           <button
             type="button"
+            disabled={friends.length === 0}
             onClick={() => {
               onChangeClickMode({ type: 'pick_origin', friendIndex: 0 });
               setInspectedStation(null);
             }}
-            className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all whitespace-nowrap ${
+            className={`px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none ${
               clickMode.type === 'pick_origin'
                 ? 'bg-amber-500 text-white shadow-sm'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -889,17 +1080,14 @@ export const MetroMap: React.FC<MetroMapProps> = ({
       {/* SVG Canvas Viewport */}
       <div
         ref={containerRef}
-        onWheel={handleWheel}
         onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerUp}
-        className="relative flex-1 w-full overflow-hidden cursor-grab active:cursor-grabbing bg-[#F7FAFC]"
+        className="relative flex-1 w-full overflow-hidden cursor-grab active:cursor-grabbing bg-[#F7FAFC] touch-none"
         style={{ touchAction: 'none' }}
       >
         <svg
           viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
-          className="w-full h-full block"
+          className="w-full h-full block touch-none"
+          style={{ touchAction: 'none' }}
         >
           <defs>
             <filter id="route-glow" x="-20%" y="-20%" width="140%" height="140%">
@@ -1332,7 +1520,10 @@ export const MetroMap: React.FC<MetroMapProps> = ({
         </svg>
 
         {/* Bottom-Left Compact Map Controls */}
-        <div className="absolute bottom-3 left-2.5 flex flex-col gap-1.5 z-20">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute bottom-3 left-2.5 flex flex-col gap-1.5 z-20"
+        >
           <div className="bg-white/95 backdrop-blur border border-slate-200 rounded-xl shadow-md p-1 flex flex-col gap-0.5">
             <button
               type="button"
@@ -1382,7 +1573,10 @@ export const MetroMap: React.FC<MetroMapProps> = ({
         </div>
 
         {/* Top-Right Legend & Future Corridors Pill */}
-        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-20">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-20"
+        >
           <button
             type="button"
             onClick={onToggleUnderConstruction}
@@ -1412,7 +1606,11 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
         {/* Collapsible Lines Legend Popover */}
         {showLegend && (
-          <div className="absolute top-12 right-2.5 w-60 bg-white/95 backdrop-blur border border-slate-200 rounded-2xl shadow-xl p-3 z-30 space-y-2">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            className="absolute top-12 right-2.5 w-60 bg-white/95 backdrop-blur border border-slate-200 rounded-2xl shadow-xl p-3 z-30 space-y-2"
+          >
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-extrabold text-slate-800 uppercase tracking-wider">
                 Lines Key
@@ -1479,7 +1677,11 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
         {/* Inspected Station Quick-Action Card */}
         {inspectedStation && (
-          <div className="absolute bottom-3 right-2.5 left-14 sm:left-auto sm:w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 z-30 space-y-2.5">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            className="absolute bottom-3 right-2.5 left-14 sm:left-auto sm:w-72 bg-white border border-slate-200 rounded-2xl shadow-2xl p-3 z-30 space-y-2.5"
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <h4 className="font-extrabold text-sm text-slate-900 truncate flex items-center gap-1.5">

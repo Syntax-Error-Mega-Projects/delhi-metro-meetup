@@ -47,6 +47,16 @@ def test_get_edges():
     assert len(edges) >= 390
 
 
+def test_madhuban_chowk_no_interchange():
+    stations = {s["id"]: s for s in client.get("/api/stations").json()}
+    assert stations["MADHUBAN_CHOWK"]["is_interchange"] is False
+    assert stations["PITAMPURA"]["is_interchange"] is False
+    edges = client.get("/api/edges").json()
+    for e in edges:
+        pair = {e["source_station_id"], e["target_station_id"]}
+        assert pair != {"MADHUBAN_CHOWK", "PITAMPURA"}, "Walkway between Madhuban Chowk and Pitampura should not exist"
+
+
 def test_get_presets():
     response = client.get("/api/presets")
     assert response.status_code == 200

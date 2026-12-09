@@ -169,7 +169,7 @@ def _build_dataset():
         ("RITHALA", "Rithala", *POS["RITHALA"], 28.7207, 77.1071, False, "SW"),
         ("ROHINI_WEST", "Rohini West", *red_op_west_pts[0], 28.7147, 77.1147, False, "NE"),
         ("ROHINI_EAST", "Rohini East", *red_op_west_pts[1], 28.7076, 77.1257, False, "SW"),
-        ("PITAMPURA", "Pitampura", *POS["PITAMPURA"], 28.7032, 77.1322, True, "S"),
+        ("PITAMPURA", "Pitampura", *POS["PITAMPURA"], 28.7032, 77.1322, False, "S"),
         ("KOHAT_ENCLAVE", "Kohat Enclave", 865, 705, 28.6980, 77.1404, False, "NE"),
         ("NETAJI_SUBHASH_PLACE", "Netaji Subhash Place", *POS["NETAJI_SUBHASH_PLACE"], 28.6956, 77.1526, True, "SW"),
         ("KESHAV_PURAM", "Keshav Puram", *red_op_mid_pts[0], 28.6889, 77.1616, False, "NE"),
@@ -600,7 +600,7 @@ def _build_dataset():
         ("PUSHPANJALI", "Pushpanjali", *mg_uc_w2[0], 28.693, 77.101, False, "NW", True),
         # Operational North Arc
         ("DEEPALI_CHOWK", "Deepali Chowk", *POS["DEEPALI_CHOWK"], 28.702, 77.118, False, "NW", False),
-        ("MADHUBAN_CHOWK", "Madhuban Chowk", *POS["MADHUBAN_CHOWK"], 28.704, 77.132, True, "N", False),
+        ("MADHUBAN_CHOWK", "Madhuban Chowk", *POS["MADHUBAN_CHOWK"], 28.704, 77.132, False, "N", False),
         ("UTTAR_PITAMPURA", "Uttar Pitampura - Prashant Vihar", *mg_n1[0], 28.713, 77.141, False, "NW", False),
         ("HAIDERPUR_VILLAGE", "Haiderpur Village", *mg_n1[1], 28.724, 77.147, False, "NW", False),
         ("BHALASWA", "Bhalaswa", *mg_n2[0], 28.732, 77.167, False, "N", False),
@@ -1147,10 +1147,9 @@ def _build_dataset():
     walkways = [
         ("DHAULA_KUAN", "DURGABAI_DESHMUKH_SOUTH_CAMPUS"),
         ("NOIDA_SEC_52", "NOIDA_SEC_51"),
-        ("PITAMPURA", "MADHUBAN_CHOWK"),
         ("PUNJABI_BAGH", "PUNJABI_BAGH_WEST"),
         ("SARAI_KALE_KHAN", "SARAI_KALE_KHAN_NIZAMUDDIN"),
-    ]
+    ]  # Madhuban Chowk <-> Pitampura interchange currently unavailable
     for u, v in walkways:
         raw_segments.append((u, v, "Walkway", 2.0, 0.2, False))
 
