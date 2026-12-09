@@ -174,7 +174,7 @@ export async function requestAuthOtpSupabase(payload: OtpRequestPayload): Promis
     action: 'request_otp',
     purpose: payload.purpose,
     email: payload.email,
-    phone: payload.phone,
+    phone: payload.phone || '',
   });
 }
 
@@ -183,7 +183,6 @@ export async function verifyAuthOtpSupabase(payload: OtpVerifyPayload): Promise<
     action: 'verify_otp',
     challenge_id: payload.challenge_id,
     email_otp: payload.email_otp,
-    phone_otp: payload.phone_otp,
   });
 }
 
@@ -195,7 +194,7 @@ export async function registerSupabase(
     action: 'complete_register',
     name: payload.name,
     email: payload.email,
-    phone: payload.phone,
+    phone: payload.phone || '',
     password: payload.password,
     home_station_id: payload.home_station_id || '',
     verification_token: payload.verification_token,
@@ -224,7 +223,6 @@ export async function resetPasswordSupabase(
   await callAuthOtpFunction<{ ok: boolean }>({
     action: 'complete_reset',
     email: payload.email,
-    phone: payload.phone,
     new_password: payload.new_password,
     verification_token: payload.verification_token,
   });

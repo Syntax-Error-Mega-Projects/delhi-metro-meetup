@@ -30,8 +30,10 @@ function getSecretKey(): string {
   return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 }
 
-function normalizePhone(rawPhone: string): string {
-  const cleaned = (rawPhone || "").trim().replace(/[\s\-().]+/g, "");
+function normalizeOptionalPhone(rawPhone: string): string {
+  const trimmed = (rawPhone || "").trim();
+  if (!trimmed) return "";
+  const cleaned = trimmed.replace(/[\s\-().]+/g, "");
   const hasPlus = cleaned.startsWith("+");
   let digits = cleaned.replace(/\D/g, "");
   if (digits.length === 11 && digits.startsWith("0") && INDIAN_MOBILE_RE.test(digits.slice(1))) {
@@ -46,7 +48,7 @@ function normalizePhone(rawPhone: string): string {
   if (digits.length >= 10 && digits.length <= 15) {
     return hasPlus || digits.length > 10 ? `+${digits}` : digits;
   }
-  throw new Error("Please enter a valid 10-digit mobile number.");
+  throw new Error("Please enter a valid 10-digit mobile number or leave it blank.");
 }
 
 function maskEmail(email: string): string {
@@ -54,12 +56,6 @@ function maskEmail(email: string): string {
   if (!domain) return email;
   const prefix = local.length > 2 ? local.slice(0, 2) : local.slice(0, 1);
   return `${prefix}***@${domain}`;
-}
-
-function maskPhone(phone: string): string {
-  const digits = phone.replace(/\D/g, "");
-  if (digits.length <= 4) return phone;
-  return `******${digits.slice(-4)}`;
 }
 
 function generateOtp(): string {
@@ -113,7 +109,7 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 
 async function signProofToken(
   secret: string,
-  payload: { cid: string; purpose: string; email: string; phone: string; exp: number }
+  payload: { cid: string; purpose: string; email: string; exp: number }
 ): Promise<string> {
   const payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
   const payloadB64 = toBase64Url(payloadBytes);
@@ -125,7 +121,7 @@ async function signProofToken(
 async function verifyProofToken(
   secret: string,
   token: string
-): Promise<{ cid: string; purpose: string; email: string; phone: string; exp: number } | null> {
+): Promise<{ cid: string; purpose: string; email: string; exp: number } | null> {
   try {
     const parts = token.split(".");
     if (parts.length !== 2) return null;
@@ -154,7 +150,7 @@ async function sendEmailViaResend(
 ): Promise<void> {
   const apiKey = Deno.env.get("RESEND_API_KEY")?.trim();
   if (!apiKey) {
-    throw new Error("Email OTP gateway is not configured (missing RESEND_API_KEY secret).");
+    throw new Error("Email OTP gateway is not configured (missing RESEND_API_KEY secret in Supabase).");
   }
   const fromEmail = Deno.env.get("RESEND_FROM")?.trim() || "Delhi Metro Meetup <onboarding@resend.dev>";
   const subjectLabel = purpose === "register" ? "Account Verification" : "Password Reset";
@@ -169,20 +165,7 @@ async function sendEmailViaResend(
       from: fromEmail,
       to: [toEmail],
       subject: `Delhi-NCR Metro Meetup ${subjectLabel} OTP: ${otpCode}`,
-      html: `
-        <div style="font-family:Inter,Arial,sans-serif;max-width:460px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px">
-          <h2 style="margin:0 0 8px;color:#4f46e5">Delhi-NCR Metro Meetup</h2>
-          <p style="margin:0 0 16px;color:#334155;font-size:14px">
-            Use this 6-digit OTP to complete your ${subjectLabel.toLowerCase()}:
-          </p>
-          <div style="font-size:28px;font-weight:800;letter-spacing:8px;color:#0f172a;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:12px;padding:14px 20px;text-align:center">
-            ${otpCode}
-          </div>
-          <p style="margin:16px 0 0;color:#64748b;font-size:12px">
-            Valid for 10 minutes. If you did not request this code, you can ignore this email.
-          </p>
-        </div>
-      `,
+      html: `<div style="font-family:Inter,Arial,sans-serif;max-width:460px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px"><h2 style="margin:0 0 8px;color:#4f46e5">Delhi-NCR Metro Meetup</h2><p style="margin:0 0 16px;color:#334155;font-size:14px">Use this 6-digit OTP to complete your ${subjectLabel.toLowerCase()}:</p><div style="font-size:28px;font-weight:800;letter-spacing:8px;color:#0f172a;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:12px;padding:14px 20px;text-align:center">${otpCode}</div><p style="margin:16px 0 0;color:#64748b;font-size:12px">Valid for 10 minutes. If you did not request this code, you can ignore this email.</p></div>`,
     }),
   });
 
@@ -196,116 +179,6 @@ async function sendEmailViaResend(
       // keep fallback
     }
     throw new Error(msg);
-  }
-}
-
-async function sendSmsOtp(normPhone: string, otpCode: string, purpose: string): Promise<string> {
-  const actionText = purpose === "register" ? "signup" : "password reset";
-  const twilioSid = Deno.env.get("TWILIO_ACCOUNT_SID")?.trim();
-  const twilioToken = Deno.env.get("TWILIO_AUTH_TOKEN")?.trim();
-  const twilioFrom = Deno.env.get("TWILIO_FROM_NUMBER")?.trim();
-  const fast2smsKey = Deno.env.get("FAST2SMS_API_KEY")?.trim();
-  const msg91Key = Deno.env.get("MSG91_AUTH_KEY")?.trim();
-
-  if (twilioSid && twilioToken && twilioFrom) {
-    const params = new URLSearchParams({
-      To: normPhone,
-      From: twilioFrom,
-      Body: `Delhi-NCR Metro Meetup ${actionText} OTP: ${otpCode}. Valid for 10 minutes.`,
-    });
-    const authHeader = "Basic " + btoa(`${twilioSid}:${twilioToken}`);
-    const res = await fetch(
-      `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twilioSid)}/Messages.json`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: authHeader,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: params.toString(),
-      }
-    );
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(`Twilio SMS failed: ${data?.message || res.statusText}`);
-    }
-    return "Twilio";
-  }
-
-  if (fast2smsKey) {
-    const digits = normPhone.replace(/\D/g, "");
-    const local10 = digits.length === 12 && digits.startsWith("91") ? digits.slice(2) : digits;
-    const route = (Deno.env.get("FAST2SMS_ROUTE")?.trim() || "q").toLowerCase();
-    const payload =
-      route === "otp"
-        ? {
-            route: "otp",
-            variables_values: otpCode,
-            numbers: local10,
-          }
-        : {
-            route: "q",
-            message: `Delhi-NCR Metro Meetup ${actionText} OTP is ${otpCode}. Valid for 10 minutes.`,
-            language: "english",
-            numbers: local10,
-          };
-
-    const res = await fetch("https://www.fast2sms.com/dev/bulkV2", {
-      method: "POST",
-      headers: {
-        authorization: fast2smsKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data?.return === false) {
-      throw new Error(`Fast2SMS failed: ${data?.message || res.statusText}`);
-    }
-    return "Fast2SMS";
-  }
-
-  if (msg91Key) {
-    const templateId = Deno.env.get("MSG91_TEMPLATE_ID")?.trim();
-    if (!templateId) {
-      throw new Error("MSG91_TEMPLATE_ID secret is required alongside MSG91_AUTH_KEY.");
-    }
-    const mobileDigits = normPhone.replace(/\D/g, "");
-    const res = await fetch("https://control.msg91.com/api/v5/otp", {
-      method: "POST",
-      headers: {
-        authkey: msg91Key,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        template_id: templateId,
-        mobile: mobileDigits,
-        otp: otpCode,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data?.type === "error") {
-      throw new Error(`MSG91 SMS failed: ${data?.message || res.statusText}`);
-    }
-    return "MSG91";
-  }
-
-  throw new Error(
-    "Mobile SMS OTP gateway is not configured (set FAST2SMS_API_KEY, TWILIO_*, or MSG91_AUTH_KEY secret in Supabase)."
-  );
-}
-
-function assertSmsGatewayConfigured(): void {
-  const hasTwilio =
-    Boolean(Deno.env.get("TWILIO_ACCOUNT_SID")?.trim()) &&
-    Boolean(Deno.env.get("TWILIO_AUTH_TOKEN")?.trim()) &&
-    Boolean(Deno.env.get("TWILIO_FROM_NUMBER")?.trim());
-  const hasFast2Sms = Boolean(Deno.env.get("FAST2SMS_API_KEY")?.trim());
-  const hasMsg91 = Boolean(Deno.env.get("MSG91_AUTH_KEY")?.trim());
-  if (!hasTwilio && !hasFast2Sms && !hasMsg91) {
-    throw new Error(
-      "Mobile SMS OTP provider secret is not configured yet (set FAST2SMS_API_KEY, TWILIO_*, or MSG91_AUTH_KEY)."
-    );
   }
 }
 
@@ -342,9 +215,9 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ detail: "Please enter a valid email address." }, 400);
       }
 
-      let normPhone: string;
+      let normPhone = "";
       try {
-        normPhone = normalizePhone(String(body?.phone || ""));
+        normPhone = normalizeOptionalPhone(String(body?.phone || ""));
       } catch (err: any) {
         return jsonResponse({ detail: err?.message || "Invalid mobile number." }, 400);
       }
@@ -359,28 +232,24 @@ Deno.serve(async (req: Request) => {
           return jsonResponse({ detail: "An account with this email already exists." }, 409);
         }
 
-        const { data: phoneMatch } = await supabaseAdmin
-          .from("profiles")
-          .select("id")
-          .eq("phone", normPhone)
-          .limit(1);
-        if (phoneMatch && phoneMatch.length > 0) {
-          return jsonResponse({ detail: "An account with this mobile number already exists." }, 409);
+        if (normPhone) {
+          const { data: phoneMatch } = await supabaseAdmin
+            .from("profiles")
+            .select("id")
+            .eq("phone", normPhone)
+            .limit(1);
+          if (phoneMatch && phoneMatch.length > 0) {
+            return jsonResponse({ detail: "An account with this mobile number already exists." }, 409);
+          }
         }
       } else {
         const { data: existingProfile } = await supabaseAdmin
           .from("profiles")
-          .select("id, phone")
+          .select("id")
           .ilike("email", normEmail)
           .maybeSingle();
         if (!existingProfile) {
           return jsonResponse({ detail: "No account found with this email address." }, 404);
-        }
-        if (existingProfile.phone && existingProfile.phone !== normPhone) {
-          return jsonResponse(
-            { detail: "Mobile number does not match the registered mobile number for this account." },
-            400
-          );
         }
       }
 
@@ -390,17 +259,10 @@ Deno.serve(async (req: Request) => {
           503
         );
       }
-      try {
-        assertSmsGatewayConfigured();
-      } catch (err: any) {
-        return jsonResponse({ detail: err.message }, 503);
-      }
 
       const challengeId = crypto.randomUUID();
       const emailOtp = generateOtp();
-      const phoneOtp = generateOtp();
       const emailHash = await hmacHex(secretKey, `${challengeId}:email:${emailOtp}`);
-      const phoneHash = await hmacHex(secretKey, `${challengeId}:phone:${phoneOtp}`);
       const expiresAtIso = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
       const { error: insertErr } = await supabaseAdmin.from("otp_challenges").insert({
@@ -409,7 +271,7 @@ Deno.serve(async (req: Request) => {
         email: normEmail,
         phone: normPhone,
         email_code_hash: emailHash,
-        phone_code_hash: phoneHash,
+        phone_code_hash: "",
         expires_at: expiresAtIso,
       });
       if (insertErr) {
@@ -418,31 +280,27 @@ Deno.serve(async (req: Request) => {
 
       try {
         await sendEmailViaResend(normEmail, emailOtp, purpose);
-        await sendSmsOtp(normPhone, phoneOtp, purpose);
       } catch (deliveryErr: any) {
         await supabaseAdmin.from("otp_challenges").delete().eq("id", challengeId);
         return jsonResponse(
-          { detail: deliveryErr?.message || "Failed to deliver verification OTP." },
+          { detail: deliveryErr?.message || "Failed to send verification email." },
           502
         );
       }
 
       const maskedEmail = maskEmail(normEmail);
-      const maskedPhone = maskPhone(normPhone);
       return jsonResponse({
         challenge_id: challengeId,
         expires_in_seconds: 600,
         delivery_mode: "live",
-        delivery_note: `6-digit OTPs sent to ${maskedEmail} (Email) and ${maskedPhone} (SMS). Check your inbox and messages.`,
+        delivery_note: `6-digit OTP sent to ${maskedEmail}. Check your email inbox (or spam folder).`,
         masked_email: maskedEmail,
-        masked_phone: maskedPhone,
       });
     }
 
     if (action === "verify_otp") {
       const challengeId = String(body?.challenge_id || "").trim();
       const emailOtp = String(body?.email_otp || "").trim();
-      const phoneOtp = String(body?.phone_otp || "").trim();
       if (!challengeId) {
         return jsonResponse({ detail: "Verification session missing." }, 400);
       }
@@ -454,50 +312,42 @@ Deno.serve(async (req: Request) => {
         .maybeSingle();
       if (fetchErr || !challenge) {
         return jsonResponse(
-          { detail: "Verification session not found. Please request new OTPs." },
+          { detail: "Verification session not found. Please request a new OTP." },
           404
         );
       }
       if (challenge.consumed_at) {
         return jsonResponse(
-          { detail: "Verification challenge already used. Please request new OTPs." },
+          { detail: "Verification challenge already used. Please request a new OTP." },
           400
         );
       }
       if (new Date(challenge.expires_at).getTime() < Date.now()) {
         return jsonResponse(
-          { detail: "OTP codes expired after 10 minutes. Please resend OTPs." },
+          { detail: "OTP expired after 10 minutes. Please resend OTP." },
           400
         );
       }
       if (Number(challenge.attempts) >= 5) {
         return jsonResponse(
-          { detail: "Too many incorrect OTP attempts. Please request new OTP codes." },
+          { detail: "Too many incorrect OTP attempts. Please request a new Email OTP." },
           429
         );
       }
 
       const candidateEmailHash = await hmacHex(secretKey, `${challengeId}:email:${emailOtp}`);
-      const candidatePhoneHash = await hmacHex(secretKey, `${challengeId}:phone:${phoneOtp}`);
       const emailOk = timingSafeEqualStr(candidateEmailHash, challenge.email_code_hash);
-      const phoneOk = timingSafeEqualStr(candidatePhoneHash, challenge.phone_code_hash);
 
-      if (!emailOk || !phoneOk) {
+      if (!emailOk) {
         const nextAttempts = Number(challenge.attempts) + 1;
         await supabaseAdmin
           .from("otp_challenges")
           .update({ attempts: nextAttempts })
           .eq("id", challengeId);
         const remaining = Math.max(0, 5 - nextAttempts);
-        const which =
-          !emailOk && !phoneOk
-            ? "Email and Mobile OTPs are incorrect"
-            : !emailOk
-            ? "Email OTP is incorrect"
-            : "Mobile OTP is incorrect";
         return jsonResponse(
           {
-            detail: `${which}. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.`,
+            detail: `Email OTP is incorrect. ${remaining} attempt${remaining === 1 ? "" : "s"} remaining.`,
           },
           remaining === 0 ? 429 : 400
         );
@@ -512,7 +362,6 @@ Deno.serve(async (req: Request) => {
         cid: challengeId,
         purpose: challenge.purpose,
         email: challenge.email,
-        phone: challenge.phone,
         exp: Math.floor(Date.now() / 1000) + 900,
       });
 
@@ -520,7 +369,6 @@ Deno.serve(async (req: Request) => {
         verification_token: proofToken,
         purpose: challenge.purpose,
         email: challenge.email,
-        phone: challenge.phone,
         verified: true,
       });
     }
@@ -536,17 +384,17 @@ Deno.serve(async (req: Request) => {
       if (!EMAIL_RE.test(normEmail)) return jsonResponse({ detail: "Please enter a valid email address." }, 400);
       if (password.length < 6) return jsonResponse({ detail: "Password must be at least 6 characters." }, 400);
 
-      let normPhone: string;
+      let normPhone = "";
       try {
-        normPhone = normalizePhone(String(body?.phone || ""));
+        normPhone = normalizeOptionalPhone(String(body?.phone || ""));
       } catch (err: any) {
         return jsonResponse({ detail: err?.message || "Invalid mobile number." }, 400);
       }
 
       const proof = await verifyProofToken(secretKey, verificationToken);
-      if (!proof || proof.purpose !== "register" || proof.email !== normEmail || proof.phone !== normPhone) {
+      if (!proof || proof.purpose !== "register" || proof.email !== normEmail) {
         return jsonResponse(
-          { detail: "Please verify both Email OTP and Mobile OTP before creating your account." },
+          { detail: "Please verify your Email OTP before creating your account." },
           403
         );
       }
@@ -568,15 +416,13 @@ Deno.serve(async (req: Request) => {
 
       const { data: created, error: createUserErr } = await supabaseAdmin.auth.admin.createUser({
         email: normEmail,
-        phone: normPhone,
         password,
         email_confirm: true,
-        phone_confirm: true,
-        user_metadata: { name, home_station_id: homeStationId },
+        user_metadata: { name, phone: normPhone, home_station_id: homeStationId },
       });
       if (createUserErr || !created?.user) {
         return jsonResponse(
-          { detail: createUserErr?.message || "An account with this email or mobile already exists." },
+          { detail: createUserErr?.message || "An account with this email already exists." },
           409
         );
       }
@@ -590,7 +436,7 @@ Deno.serve(async (req: Request) => {
           phone: normPhone,
           home_station_id: homeStationId,
           email_verified: true,
-          phone_verified: true,
+          phone_verified: false,
         })
         .select("*")
         .single();
@@ -613,17 +459,10 @@ Deno.serve(async (req: Request) => {
       if (!EMAIL_RE.test(normEmail)) return jsonResponse({ detail: "Please enter a valid email address." }, 400);
       if (newPassword.length < 6) return jsonResponse({ detail: "New password must be at least 6 characters." }, 400);
 
-      let normPhone: string;
-      try {
-        normPhone = normalizePhone(String(body?.phone || ""));
-      } catch (err: any) {
-        return jsonResponse({ detail: err?.message || "Invalid mobile number." }, 400);
-      }
-
       const proof = await verifyProofToken(secretKey, verificationToken);
-      if (!proof || proof.purpose !== "reset_password" || proof.email !== normEmail || proof.phone !== normPhone) {
+      if (!proof || proof.purpose !== "reset_password" || proof.email !== normEmail) {
         return jsonResponse(
-          { detail: "Please verify both Email OTP and Mobile OTP before resetting your password." },
+          { detail: "Please verify your Email OTP before resetting your password." },
           403
         );
       }

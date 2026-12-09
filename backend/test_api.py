@@ -260,7 +260,7 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
     )
     assert unverified_reg.status_code == 403
 
-    # 2b. Request dual Email + Mobile OTP
+    # 2b. Request Email OTP (mobile optional)
     otp_req = client.post(
         "/api/auth/otp/request",
         json={
@@ -274,35 +274,33 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
     cid = otp_data["challenge_id"]
     assert otp_data["delivery_mode"] == "preview"
     assert len(otp_data["preview_email_otp"]) == 6
-    assert len(otp_data["preview_phone_otp"]) == 6
 
     # Wrong OTP fails and decrements attempts
     bad_verify = client.post(
         "/api/auth/otp/verify",
-        json={"challenge_id": cid, "email_otp": "000000", "phone_otp": otp_data["preview_phone_otp"]},
+        json={"challenge_id": cid, "email_otp": "000000"},
     )
     assert bad_verify.status_code == 400
     assert "Email OTP is incorrect" in bad_verify.json()["detail"]
 
-    # Correct Email + Mobile OTP returns single-use verification_token
+    # Correct Email OTP returns single-use verification_token
     verify_res = client.post(
         "/api/auth/otp/verify",
         json={
             "challenge_id": cid,
             "email_otp": otp_data["preview_email_otp"],
-            "phone_otp": otp_data["preview_phone_otp"],
         },
     )
     assert verify_res.status_code == 200
     ver_token = verify_res.json()["verification_token"]
 
-    # Registering with mismatched mobile number rejects proof token
+    # Registering with mismatched email rejects proof token
     mismatch_reg = client.post(
         "/api/auth/register",
         json={
             "name": "Paras Singh",
-            "email": "paras@example.com",
-            "phone": "9876543211",
+            "email": "other@example.com",
+            "phone": "9876543210",
             "password": "secret123",
             "home_station_id": "UTTAM_NAGAR_WEST",
             "verification_token": ver_token,
@@ -310,7 +308,7 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
     )
     assert mismatch_reg.status_code == 403
 
-    # Register user with genuine Email + Mobile OTP proof
+    # Register user with genuine Email OTP proof
     reg = client.post(
         "/api/auth/register",
         json={
@@ -328,7 +326,7 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
     assert reg_data["user"]["email"] == "paras@example.com"
     assert reg_data["user"]["phone"] == "+919876543210"
     assert reg_data["user"]["email_verified"] is True
-    assert reg_data["user"]["phone_verified"] is True
+    assert reg_data["user"]["phone_verified"] is False
     assert reg_data["user"]["home_station_id"] == "UTTAM_NAGAR_WEST"
     token = reg_data["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
@@ -336,14 +334,14 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
     # 3. Duplicate email OTP request returns 409 Conflict
     dup_otp = client.post(
         "/api/auth/otp/request",
-        json={"purpose": "register", "email": "PARAS@example.com", "phone": "9899999999"},
+        json={"purpose": "register", "email": "PARAS@example.com", "phone": ""},
     )
     assert dup_otp.status_code == 409
 
-    # 4. Forgot password via dual Email + Mobile OTP reset flow
+    # 4. Forgot password via Email OTP reset flow
     reset_otp = client.post(
         "/api/auth/otp/request",
-        json={"purpose": "reset_password", "email": "paras@example.com", "phone": "9876543210"},
+        json={"purpose": "reset_password", "email": "paras@example.com"},
     )
     assert reset_otp.status_code == 200
     r_data = reset_otp.json()
@@ -352,7 +350,6 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
         json={
             "challenge_id": r_data["challenge_id"],
             "email_otp": r_data["preview_email_otp"],
-            "phone_otp": r_data["preview_phone_otp"],
         },
     )
     assert r_verify.status_code == 200
@@ -360,7 +357,6 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
         "/api/auth/reset-password",
         json={
             "email": "paras@example.com",
-            "phone": "9876543210",
             "new_password": "newsecret456",
             "verification_token": r_verify.json()["verification_token"],
         },
@@ -374,7 +370,7 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
     )
     assert bad_login.status_code == 401
 
-    # 5. Valid login with reset password returns token & verified flags
+    # 5. Valid login with reset password returns token & email_verified
     good_login = client.post(
         "/api/auth/login",
         json={"email": "paras@example.com", "password": "newsecret456"},
@@ -382,7 +378,6 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
     assert good_login.status_code == 200
     assert good_login.json()["user"]["id"] == reg_data["user"]["id"]
     assert good_login.json()["user"]["email_verified"] is True
-    assert good_login.json()["user"]["phone_verified"] is True
 
     # 6. Update personal details & password
     upd = client.patch(

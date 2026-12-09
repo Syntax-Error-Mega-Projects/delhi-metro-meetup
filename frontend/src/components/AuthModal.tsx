@@ -58,10 +58,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  // Dual Email + Mobile OTP Challenge State
+  // Email OTP Challenge State
   const [otpChallenge, setOtpChallenge] = useState<OtpRequestResponse | null>(null);
   const [emailOtp, setEmailOtp] = useState('');
-  const [phoneOtp, setPhoneOtp] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
 
   const [submitting, setSubmitting] = useState(false);
@@ -80,20 +79,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setStep('details');
     setOtpChallenge(null);
     setEmailOtp('');
-    setPhoneOtp('');
     setResendCooldown(0);
     setError(null);
   };
 
-  const requestDualOtp = async (purpose: 'register' | 'reset_password') => {
+  const requestEmailOtp = async (purpose: 'register' | 'reset_password') => {
     const res = await api.requestAuthOtp({
       purpose,
       email: email.trim(),
-      phone: phone.trim(),
+      phone: purpose === 'register' ? phone.trim() : '',
     });
     setOtpChallenge(res);
     setEmailOtp('');
-    setPhoneOtp('');
     setStep('otp');
     setResendCooldown(30);
   };
@@ -103,9 +100,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setError(null);
     setSubmitting(true);
     try {
-      await requestDualOtp(mode === 'forgot' ? 'reset_password' : 'register');
+      await requestEmailOtp(mode === 'forgot' ? 'reset_password' : 'register');
     } catch (err: any) {
-      setError(err?.message || 'Could not resend OTPs. Please try again.');
+      setError(err?.message || 'Could not resend Email OTP. Please try again.');
     } finally {
       setSubmitting(false);
     }
@@ -142,10 +139,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           setError('Please enter your email address.');
           return;
         }
-        const phoneDigits = phone.replace(/\D/g, '');
-        if (phoneDigits.length < 10 || phoneDigits.length > 15) {
-          setError('Please enter a valid 10-digit mobile number for OTP verification.');
-          return;
+        if (phone.trim()) {
+          const phoneDigits = phone.replace(/\D/g, '');
+          if (phoneDigits.length < 10 || phoneDigits.length > 15) {
+            setError('Please enter a valid 10-digit mobile number or leave it blank.');
+            return;
+          }
         }
         if (password.length < 6) {
           setError('Password must be at least 6 characters.');
@@ -158,23 +157,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         setSubmitting(true);
         try {
-          await requestDualOtp('register');
+          await requestEmailOtp('register');
         } catch (err: any) {
-          setError(err?.message || 'Could not initiate Email & Mobile OTP verification.');
+          setError(err?.message || 'Could not send Email OTP.');
         } finally {
           setSubmitting(false);
         }
         return;
       }
 
-      // Register Step 2: Verify both Email OTP & Mobile OTP before creating account
       if (!otpChallenge) {
-        setError('OTP session expired. Please request new codes.');
+        setError('OTP session expired. Please request a new code.');
         setStep('details');
         return;
       }
-      if (!/^\d{6}$/.test(emailOtp.trim()) || !/^\d{6}$/.test(phoneOtp.trim())) {
-        setError('Please enter valid 6-digit OTPs for both Email and Mobile Number.');
+      if (!/^\d{6}$/.test(emailOtp.trim())) {
+        setError('Please enter the 6-digit OTP sent to your email.');
         return;
       }
 
@@ -183,13 +181,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         const verifyRes = await api.verifyAuthOtp({
           challenge_id: otpChallenge.challenge_id,
           email_otp: emailOtp.trim(),
-          phone_otp: phoneOtp.trim(),
         });
         const authRes = await api.registerUser(
           {
             name: name.trim(),
             email: verifyRes.email,
-            phone: verifyRes.phone,
+            phone: phone.trim(),
             password,
             home_station_id: homeStationId,
             verification_token: verifyRes.verification_token,
@@ -198,29 +195,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         );
         onSuccess(authRes);
       } catch (err: any) {
-        setError(err?.message || 'OTP verification failed. Please check both codes.');
+        setError(err?.message || 'Email OTP verification failed. Please check the code.');
       } finally {
         setSubmitting(false);
       }
       return;
     }
 
-    // Forgot Password Mode
+    // Forgot Password Mode (Email OTP only)
     if (step === 'details') {
       if (!email.trim()) {
         setError('Please enter your registered email address.');
         return;
       }
-      const phoneDigits = phone.replace(/\D/g, '');
-      if (phoneDigits.length < 10 || phoneDigits.length > 15) {
-        setError('Please enter your registered 10-digit mobile number.');
-        return;
-      }
       setSubmitting(true);
       try {
-        await requestDualOtp('reset_password');
+        await requestEmailOtp('reset_password');
       } catch (err: any) {
-        setError(err?.message || 'Could not send recovery OTPs.');
+        setError(err?.message || 'Could not send recovery Email OTP.');
       } finally {
         setSubmitting(false);
       }
@@ -228,12 +220,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
 
     if (!otpChallenge) {
-      setError('OTP session expired. Please request new codes.');
+      setError('OTP session expired. Please request a new code.');
       setStep('details');
       return;
     }
-    if (!/^\d{6}$/.test(emailOtp.trim()) || !/^\d{6}$/.test(phoneOtp.trim())) {
-      setError('Please enter both 6-digit Email OTP and Mobile OTP.');
+    if (!/^\d{6}$/.test(emailOtp.trim())) {
+      setError('Please enter the 6-digit OTP sent to your email.');
       return;
     }
     if (password.length < 6) {
@@ -250,12 +242,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const verifyRes = await api.verifyAuthOtp({
         challenge_id: otpChallenge.challenge_id,
         email_otp: emailOtp.trim(),
-        phone_otp: phoneOtp.trim(),
       });
       const authRes = await api.resetPasswordWithOtp(
         {
           email: verifyRes.email,
-          phone: verifyRes.phone,
           new_password: password,
           verification_token: verifyRes.verification_token,
         },
@@ -263,7 +253,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       );
       onSuccess(authRes);
     } catch (err: any) {
-      setError(err?.message || 'Could not reset password. Please check both OTPs.');
+      setError(err?.message || 'Could not reset password. Please check the Email OTP.');
     } finally {
       setSubmitting(false);
     }
@@ -358,7 +348,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <div className="relative z-10 max-w-[72%] space-y-1">
             {heroHeading()}
             <p className="text-[11.5px] text-violet-100/90 font-medium leading-snug pt-0.5">
-              355 stations • En-route join routes • OTP protected
+              355 stations • En-route join routes • Email verified
             </p>
           </div>
 
@@ -394,10 +384,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   ? 'Login'
                   : mode === 'forgot'
                   ? step === 'otp'
-                    ? 'Verify OTP'
+                    ? 'Verify Email OTP'
                     : 'Reset Password'
                   : step === 'otp'
-                  ? 'Verify Email & Mobile'
+                  ? 'Verify Email'
                   : 'Sign up'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -424,7 +414,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             )}
 
             <form onSubmit={handleSubmit} className="space-y-3">
-              {/* STEP 1 FORMS (Login / Register Details / Forgot Details) */}
+              {/* STEP 1 FORMS */}
               {step === 'details' && (
                 <>
                   {mode === 'register' && (
@@ -455,29 +445,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     />
                   </div>
 
-                  {(mode === 'register' || mode === 'forgot') && (
-                    <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
-                      <Phone className="w-4 h-4 text-slate-400 shrink-0" />
-                      <input
-                        type="tel"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="Enter 10-digit mobile number"
-                        autoComplete="tel"
-                        className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-                      />
-                    </div>
-                  )}
-
                   {mode === 'register' && (
-                    <div>
-                      <StationSelect
-                        stations={stations}
-                        value={homeStationId}
-                        onChange={setHomeStationId}
-                        placeholder="Home Metro Station (optional)..."
-                      />
-                    </div>
+                    <>
+                      <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
+                        <Phone className="w-4 h-4 text-slate-400 shrink-0" />
+                        <input
+                          type="tel"
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          placeholder="Mobile number (optional)"
+                          autoComplete="tel"
+                          className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <StationSelect
+                          stations={stations}
+                          value={homeStationId}
+                          onChange={setHomeStationId}
+                          placeholder="Home Metro Station (optional)..."
+                        />
+                      </div>
+                    </>
                   )}
 
                   {mode !== 'forgot' && (
@@ -554,19 +544,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </>
               )}
 
-              {/* STEP 2 OTP VERIFICATION SCREEN (Register & Forgot Password) */}
+              {/* STEP 2 EMAIL OTP VERIFICATION SCREEN */}
               {step === 'otp' && otpChallenge && (
                 <div className="space-y-3">
-                  {/* Target Contact Summary + Edit Button */}
                   <div className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100 truncate">
-                        <ShieldCheck className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0" />
-                        <span className="truncate">{otpChallenge.masked_email}</span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 pl-5 truncate">
-                        Mobile: {otpChallenge.masked_phone}
-                      </div>
+                    <div className="min-w-0 flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100 truncate">
+                      <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
+                      <span className="truncate">{otpChallenge.masked_email}</span>
                     </div>
                     <button
                       type="button"
@@ -581,29 +565,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </button>
                   </div>
 
-                  {/* Honest Gateway / Delivery Info Banner */}
                   <div className="p-3 rounded-2xl bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 text-violet-900 dark:text-violet-200 text-xs space-y-2">
                     <div className="flex items-start gap-1.5 leading-snug">
                       <CheckCircle2 className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0 mt-0.5" />
                       <span>{otpChallenge.delivery_note}</span>
                     </div>
-                    {(otpChallenge.preview_email_otp || otpChallenge.preview_phone_otp) && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        {otpChallenge.preview_email_otp && (
-                          <span className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-violet-200 dark:border-violet-700 text-[11px] font-mono font-bold text-violet-700 dark:text-violet-300">
-                            Email OTP: {otpChallenge.preview_email_otp}
-                          </span>
-                        )}
-                        {otpChallenge.preview_phone_otp && (
-                          <span className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-violet-200 dark:border-violet-700 text-[11px] font-mono font-bold text-violet-700 dark:text-violet-300">
-                            Mobile OTP: {otpChallenge.preview_phone_otp}
-                          </span>
-                        )}
+                    {otpChallenge.preview_email_otp && (
+                      <div className="pt-0.5">
+                        <span className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-violet-200 dark:border-violet-700 text-[11px] font-mono font-bold text-violet-700 dark:text-violet-300">
+                          Email OTP: {otpChallenge.preview_email_otp}
+                        </span>
                       </div>
                     )}
                   </div>
 
-                  {/* 6-Digit Email OTP Input */}
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 px-1">
                       Email OTP (6 digits)
@@ -618,25 +593,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                         placeholder="Enter 6-digit Email OTP"
                         autoFocus
-                        className="w-full bg-transparent text-sm font-mono font-bold tracking-[0.25em] text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-sans placeholder:font-medium placeholder:text-slate-400 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {/* 6-Digit Mobile OTP Input */}
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 px-1">
-                      Mobile Number OTP (6 digits)
-                    </label>
-                    <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
-                      <Phone className="w-4 h-4 text-violet-500 shrink-0" />
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        value={phoneOtp}
-                        onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        placeholder="Enter 6-digit Mobile OTP"
                         className="w-full bg-transparent text-sm font-mono font-bold tracking-[0.25em] text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-sans placeholder:font-medium placeholder:text-slate-400 focus:outline-none"
                       />
                     </div>
@@ -678,7 +634,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                   <div className="flex items-center justify-between px-1 text-xs">
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      OTPs valid for 10 min
+                      OTP valid for 10 min
                     </span>
                     <button
                       type="button"
@@ -686,7 +642,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       disabled={resendCooldown > 0 || submitting}
                       className="font-bold text-violet-600 dark:text-violet-400 hover:underline disabled:opacity-50"
                     >
-                      {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTPs'}
+                      {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
                     </button>
                   </div>
                 </div>
@@ -704,11 +660,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     ? 'Login'
                     : mode === 'register'
                     ? step === 'details'
-                      ? 'Send Email & Mobile OTP'
+                      ? 'Send Email OTP'
                       : 'Verify & Create Account'
                     : step === 'details'
-                    ? 'Send Recovery OTPs'
-                    : 'Verify OTPs & Reset Password'}
+                    ? 'Send Email OTP'
+                    : 'Verify OTP & Reset Password'}
                 </span>
               </button>
             </form>

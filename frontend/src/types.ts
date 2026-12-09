@@ -194,7 +194,7 @@ export interface AuthResponse {
 export interface OtpRequestPayload {
   purpose: 'register' | 'reset_password';
   email: string;
-  phone: string;
+  phone?: string;
 }
 
 export interface OtpRequestResponse {
@@ -203,7 +203,7 @@ export interface OtpRequestResponse {
   delivery_mode: 'live' | 'preview';
   delivery_note: string;
   masked_email: string;
-  masked_phone: string;
+  masked_phone?: string;
   preview_email_otp?: string | null;
   preview_phone_otp?: string | null;
 }
@@ -211,21 +211,20 @@ export interface OtpRequestResponse {
 export interface OtpVerifyPayload {
   challenge_id: string;
   email_otp: string;
-  phone_otp: string;
 }
 
 export interface OtpVerifyResponse {
   verification_token: string;
   purpose: string;
   email: string;
-  phone: string;
+  phone?: string;
   verified: boolean;
 }
 
 export interface RegisterRequest {
   name: string;
   email: string;
-  phone: string;
+  phone?: string;
   password: string;
   home_station_id?: string;
   verification_token: string;
@@ -233,7 +232,7 @@ export interface RegisterRequest {
 
 export interface ResetPasswordRequest {
   email: string;
-  phone: string;
+  phone?: string;
   new_password: string;
   verification_token: string;
 }
