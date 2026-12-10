@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { SearchHistoryItem, Station, UserProfile } from '../types';
 import * as api from '../services/api';
 import { StationSelect } from './StationSelect';
+import { detectNearestStationFromBrowser } from '../utils/nearestStation';
 import {
   AlertCircle,
   ArrowLeft,
@@ -11,6 +12,7 @@ import {
   History,
   KeyRound,
   Loader2,
+  LocateFixed,
   LogOut,
   MapPin,
   RotateCcw,
@@ -60,10 +62,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [activeTab, setActiveTab] = useState<'details' | 'history'>('details');
 
   // Personal details form state
-  const [name, setName] = useState(user.name);
-  const [email, setEmail] = useState(user.email);
-  const [phone, setPhone] = useState(user.phone || '');
+  const [username, setUsername] = useState(user.username || user.name);
+  const [name, setName] = useState(user.name || user.username || '');
   const [homeStationId, setHomeStationId] = useState(user.home_station_id || '');
+  const [locating, setLocating] = useState(false);
+  const [detectedDistanceKm, setDetectedDistanceKm] = useState<number | null>(null);
   const [showPasswordChange, setShowPasswordChange] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -72,18 +75,43 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const homeStationName = stations.find((s) => s.id === user.home_station_id)?.name;
+  const selectedStationName = stations.find((s) => s.id === homeStationId)?.name;
+
+  const handleAutoDetectStation = async () => {
+    if (locating || saving) return;
+    setError(null);
+    setSaveMessage(null);
+    setLocating(true);
+    try {
+      const result = await detectNearestStationFromBrowser(stations);
+      setHomeStationId(result.station.id);
+      setDetectedDistanceKm(result.distanceKm);
+    } catch (err: any) {
+      setDetectedDistanceKm(null);
+      setError(
+        err?.message || 'Unable to detect your location. Please select your nearest station manually.'
+      );
+    } finally {
+      setLocating(false);
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSaveMessage(null);
 
-    if (!name.trim()) {
-      setError('Full name cannot be empty.');
+    const cleanUsername = username.trim().replace(/\s+/g, ' ');
+    if (cleanUsername.length < 2 || cleanUsername.length > 32) {
+      setError('Username must be 2 to 32 characters.');
       return;
     }
-    if (!email.trim()) {
-      setError('Email cannot be empty.');
+    if (!/^[a-zA-Z0-9._\- ]+$/.test(cleanUsername)) {
+      setError('Username can use letters, numbers, spaces, dots, underscores, or hyphens.');
+      return;
+    }
+    if (!name.trim()) {
+      setError('Display name cannot be empty.');
       return;
     }
     if (showPasswordChange && newPassword && newPassword.length < 6) {
@@ -94,17 +122,19 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     setSaving(true);
     try {
       const updated = await api.updateCurrentUser({
+        username: cleanUsername,
         name: name.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
         home_station_id: homeStationId,
         current_password: showPasswordChange && newPassword ? currentPassword : undefined,
         new_password: showPasswordChange && newPassword ? newPassword : undefined,
       });
       onUpdateUser(updated);
+      setUsername(updated.username || updated.name);
+      setName(updated.name || updated.username || '');
       setCurrentPassword('');
       setNewPassword('');
       setShowPasswordChange(false);
+      setDetectedDistanceKm(null);
       setSaveMessage('Profile details updated.');
     } catch (err: any) {
       setError(err?.message || 'Failed to update profile.');
@@ -132,10 +162,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 truncate">
-                {user.name}
+                {user.name || user.username}
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {user.email}
+                @{user.username || user.name}
               </p>
             </div>
           </div>
@@ -199,7 +229,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
                   <MapPin className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   <span>
-                    Home Station:{' '}
+                    Nearest Station:{' '}
                     <strong className="text-slate-900 dark:text-slate-100">
                       {homeStationName || 'Not set'}
                     </strong>
@@ -228,7 +258,19 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                  Full Name
+                  Username
+                </label>
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  Display Name
                 </label>
                 <input
                   type="text"
@@ -241,54 +283,39 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                    Email Address
+                    Nearest Metro Station
                   </label>
-                  {user.email_verified && (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-1.5 py-0.5 rounded-full">
-                      <CheckCircle2 className="w-2.5 h-2.5" />
-                      OTP Verified
-                    </span>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleAutoDetectStation}
+                    disabled={locating || saving}
+                    className="px-2 py-0.5 rounded-lg bg-violet-100 dark:bg-violet-900/60 hover:bg-violet-200 dark:hover:bg-violet-800/70 text-violet-700 dark:text-violet-200 border border-violet-200 dark:border-violet-700 text-[10.5px] font-bold inline-flex items-center gap-1 disabled:opacity-60 transition-colors"
+                  >
+                    {locating ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <LocateFixed className="w-3 h-3" />
+                    )}
+                    <span>{locating ? 'Locating...' : 'Auto-Detect'}</span>
+                  </button>
                 </div>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                    Mobile Number
-                  </label>
-                  {user.phone_verified && (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-1.5 py-0.5 rounded-full">
-                      <CheckCircle2 className="w-2.5 h-2.5" />
-                      OTP Verified
-                    </span>
-                  )}
-                </div>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="10-digit mobile number"
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-                  Home / Usual Metro Station
-                </label>
                 <StationSelect
                   stations={stations}
                   value={homeStationId}
-                  onChange={setHomeStationId}
-                  placeholder="Select default starting station..."
+                  onChange={(val) => {
+                    setHomeStationId(val);
+                    setDetectedDistanceKm(null);
+                  }}
+                  placeholder="Select nearest metro station..."
                 />
+                {detectedDistanceKm !== null && selectedStationName && (
+                  <div className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Detected nearest: <strong>{selectedStationName}</strong> ({detectedDistanceKm.toFixed(1)} km away)
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="pt-1">

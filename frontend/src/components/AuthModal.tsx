@@ -1,22 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { AuthResponse, OtpRequestResponse, Station } from '../types';
+import React, { useState } from 'react';
+import { AuthResponse, Station } from '../types';
 import * as api from '../services/api';
 import { StationSelect } from './StationSelect';
+import { detectNearestStationFromBrowser } from '../utils/nearestStation';
 import {
   AlertCircle,
-  ArrowLeft,
   CheckCircle2,
   Compass,
   Download,
   Eye,
   EyeOff,
-  KeyRound,
   Loader2,
+  LocateFixed,
   Lock,
-  Mail,
   Moon,
-  Phone,
-  ShieldCheck,
   Sun,
   User,
   X,
@@ -45,255 +42,117 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onContinueGuest,
   onClose,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(initialMode);
-  const [step, setStep] = useState<'details' | 'otp'>('details');
+  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
 
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [homeStationId, setHomeStationId] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [homeStationId, setHomeStationId] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  // Email OTP Challenge State
-  const [otpChallenge, setOtpChallenge] = useState<OtpRequestResponse | null>(null);
-  const [emailOtp, setEmailOtp] = useState('');
-  const [resendCooldown, setResendCooldown] = useState(0);
+  const [locating, setLocating] = useState(false);
+  const [detectedDistanceKm, setDetectedDistanceKm] = useState<number | null>(null);
+  const [locationError, setLocationError] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (resendCooldown <= 0) return;
-    const timer = window.setInterval(() => {
-      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [resendCooldown]);
-
-  const switchMode = (next: 'login' | 'register' | 'forgot') => {
+  const switchMode = (next: 'login' | 'register') => {
     setMode(next);
-    setStep('details');
-    setOtpChallenge(null);
-    setEmailOtp('');
-    setResendCooldown(0);
     setError(null);
+    setLocationError(null);
   };
 
-  const requestEmailOtp = async (purpose: 'register' | 'reset_password', isResend = false) => {
-    const res = await api.requestAuthOtp({
-      purpose,
-      email: email.trim(),
-      phone: purpose === 'register' ? phone.trim() : '',
-      name: purpose === 'register' ? name.trim() : undefined,
-      password: purpose === 'register' ? password : undefined,
-      home_station_id: purpose === 'register' ? homeStationId : undefined,
-      isResend,
-    });
-    setOtpChallenge(res);
-    setEmailOtp('');
-    setStep('otp');
-    setResendCooldown(30);
-  };
-
-  const handleResendOtp = async () => {
-    if (resendCooldown > 0 || submitting) return;
+  const handleAutoDetectStation = async () => {
+    if (locating || submitting) return;
+    setLocationError(null);
     setError(null);
-    setSubmitting(true);
+    setLocating(true);
     try {
-      await requestEmailOtp(mode === 'forgot' ? 'reset_password' : 'register', true);
+      const result = await detectNearestStationFromBrowser(stations);
+      setHomeStationId(result.station.id);
+      setDetectedDistanceKm(result.distanceKm);
     } catch (err: any) {
-      setError(err?.message || 'Could not resend Email OTP. Please try again.');
+      setDetectedDistanceKm(null);
+      setLocationError(
+        err?.message || 'Unable to detect your location. Please select your nearest station manually.'
+      );
     } finally {
-      setSubmitting(false);
+      setLocating(false);
     }
+  };
+
+  const handleStationChange = (stationId: string) => {
+    setHomeStationId(stationId);
+    setDetectedDistanceKm(null);
+    setLocationError(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
+    const cleanUsername = username.trim().replace(/\s+/g, ' ');
+    if (cleanUsername.length < 2 || cleanUsername.length > 32) {
+      setError('Username must be 2 to 32 characters.');
+      return;
+    }
+    if (!/^[a-zA-Z0-9._\- ]+$/.test(cleanUsername)) {
+      setError('Username can use letters, numbers, spaces, dots, underscores, or hyphens.');
+      return;
+    }
+
     if (mode === 'login') {
-      if (!email.trim() || !password) {
-        setError('Please enter both email and password.');
+      if (!password) {
+        setError('Please enter your password.');
         return;
       }
       setSubmitting(true);
       try {
-        const res = await api.loginUser({ email: email.trim(), password }, rememberMe);
+        const res = await api.loginUser({ username: cleanUsername, password }, rememberMe);
         onSuccess(res);
       } catch (err: any) {
-        setError(err?.message || 'Authentication failed. Please try again.');
+        setError(err?.message || 'Invalid username or password.');
       } finally {
         setSubmitting(false);
       }
       return;
     }
 
-    if (mode === 'register') {
-      if (step === 'details') {
-        if (!name.trim()) {
-          setError('Please enter your full name.');
-          return;
-        }
-        if (!email.trim()) {
-          setError('Please enter your email address.');
-          return;
-        }
-        if (phone.trim()) {
-          const phoneDigits = phone.replace(/\D/g, '');
-          if (phoneDigits.length < 10 || phoneDigits.length > 15) {
-            setError('Please enter a valid 10-digit mobile number or leave it blank.');
-            return;
-          }
-        }
-        if (password.length < 6) {
-          setError('Password must be at least 6 characters.');
-          return;
-        }
-        if (password !== confirmPassword) {
-          setError('Passwords do not match.');
-          return;
-        }
-
-        setSubmitting(true);
-        try {
-          await requestEmailOtp('register');
-        } catch (err: any) {
-          setError(err?.message || 'Could not send Email OTP.');
-        } finally {
-          setSubmitting(false);
-        }
-        return;
-      }
-
-      if (!otpChallenge) {
-        setError('OTP session expired. Please request a new code.');
-        setStep('details');
-        return;
-      }
-      if (!/^\d{6}$/.test(emailOtp.trim())) {
-        setError('Please enter the 6-digit OTP sent to your email.');
-        return;
-      }
-
-      setSubmitting(true);
-      try {
-        const verifyRes = await api.verifyAuthOtp({
-          challenge_id: otpChallenge.challenge_id,
-          email_otp: emailOtp.trim(),
-          purpose: 'register',
-          rememberMe,
-        });
-        const authRes = await api.registerUser(
-          {
-            name: name.trim(),
-            email: verifyRes.email,
-            phone: phone.trim(),
-            password,
-            home_station_id: homeStationId,
-            verification_token: verifyRes.verification_token,
-          },
-          rememberMe
-        );
-        onSuccess(authRes);
-      } catch (err: any) {
-        setError(err?.message || 'Email OTP verification failed. Please check the code.');
-      } finally {
-        setSubmitting(false);
-      }
-      return;
-    }
-
-    // Forgot Password Mode (Email OTP only)
-    if (step === 'details') {
-      if (!email.trim()) {
-        setError('Please enter your registered email address.');
-        return;
-      }
-      setSubmitting(true);
-      try {
-        await requestEmailOtp('reset_password');
-      } catch (err: any) {
-        setError(err?.message || 'Could not send recovery Email OTP.');
-      } finally {
-        setSubmitting(false);
-      }
-      return;
-    }
-
-    if (!otpChallenge) {
-      setError('OTP session expired. Please request a new code.');
-      setStep('details');
-      return;
-    }
-    if (!/^\d{6}$/.test(emailOtp.trim())) {
-      setError('Please enter the 6-digit OTP sent to your email.');
-      return;
-    }
     if (password.length < 6) {
-      setError('New password must be at least 6 characters.');
+      setError('Password must be at least 6 characters.');
       return;
     }
     if (password !== confirmPassword) {
       setError('Passwords do not match.');
       return;
     }
+    if (!homeStationId) {
+      setError('Please select or auto-detect your nearest metro station.');
+      return;
+    }
 
     setSubmitting(true);
     try {
-      const verifyRes = await api.verifyAuthOtp({
-        challenge_id: otpChallenge.challenge_id,
-        email_otp: emailOtp.trim(),
-        purpose: 'reset_password',
-        rememberMe,
-      });
-      const authRes = await api.resetPasswordWithOtp(
+      const authRes = await api.registerUser(
         {
-          email: verifyRes.email,
-          new_password: password,
-          verification_token: verifyRes.verification_token,
+          username: cleanUsername,
+          password,
+          home_station_id: homeStationId,
         },
         rememberMe
       );
       onSuccess(authRes);
     } catch (err: any) {
-      setError(err?.message || 'Could not reset password. Please check the Email OTP.');
+      setError(err?.message || 'Could not create account. Please try again.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const heroHeading = () => {
-    if (mode === 'forgot') {
-      return (
-        <h1 className="text-[22px] sm:text-2xl font-extrabold leading-[1.2] tracking-tight">
-          Verify &amp; Reset{' '}
-          <span className="text-violet-200">Your Account</span>{' '}
-          Securely.
-        </h1>
-      );
-    }
-    if (mode === 'register') {
-      return (
-        <h1 className="text-[22px] sm:text-2xl font-extrabold leading-[1.2] tracking-tight">
-          Create Your Account{' '}
-          <span className="text-violet-200">&amp; Plan Metro</span>{' '}
-          Meetups
-        </h1>
-      );
-    }
-    return (
-      <h1 className="text-[22px] sm:text-2xl font-extrabold leading-[1.2] tracking-tight">
-        Log In to plan{' '}
-        <span className="text-violet-200">smart meetups</span>{' '}
-        together.
-      </h1>
-    );
-  };
+  const selectedStationName = stations.find((s) => s.id === homeStationId)?.name;
 
   return (
     <div className="fixed inset-0 z-50 h-[100dvh] w-full bg-gradient-to-br from-[#6D28D9] via-[#5B21B6] to-[#3B0764] dark:from-[#4C1D95] dark:via-[#2E1065] dark:to-slate-950 flex flex-col sm:items-center sm:justify-center overflow-hidden">
@@ -354,9 +213,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
           {/* Hero Copy on Left */}
           <div className="relative z-10 max-w-[72%] space-y-1">
-            {heroHeading()}
+            {mode === 'register' ? (
+              <h1 className="text-[22px] sm:text-2xl font-extrabold leading-[1.2] tracking-tight">
+                Create Your Account{' '}
+                <span className="text-violet-200">&amp; Plan Metro</span>{' '}
+                Meetups
+              </h1>
+            ) : (
+              <h1 className="text-[22px] sm:text-2xl font-extrabold leading-[1.2] tracking-tight">
+                Log In to plan{' '}
+                <span className="text-violet-200">smart meetups</span>{' '}
+                together.
+              </h1>
+            )}
             <p className="text-[11.5px] text-violet-100/90 font-medium leading-snug pt-0.5">
-              355 stations • En-route join routes • Email verified
+              355 stations • En-route join routes • Instant access
             </p>
           </div>
 
@@ -385,25 +256,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         {/* Rounded-Top Bottom Sheet Card */}
         <div className="relative z-10 flex-1 min-h-0 -mt-5 bg-white dark:bg-slate-950 rounded-t-[30px] shadow-[0_-12px_40px_rgba(15,23,42,0.22)] flex flex-col overflow-hidden">
-          <div className="flex-1 overflow-y-auto overscroll-contain px-6 pt-6 pb-8">
+          <div className="flex-1 overflow-y-auto overscroll-contain px-6 pt-6 pb-10">
             <div className="text-center space-y-1 mb-5">
               <h2 className="text-2xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-                {mode === 'login'
-                  ? 'Login'
-                  : mode === 'forgot'
-                  ? step === 'otp'
-                    ? 'Verify Email OTP'
-                    : 'Reset Password'
-                  : step === 'otp'
-                  ? 'Verify Email'
-                  : 'Sign up'}
+                {mode === 'login' ? 'Login' : 'Sign up'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {mode === 'login'
-                  ? "Don't Have An Account? "
-                  : mode === 'forgot'
-                  ? 'Remembered your password? '
-                  : 'Already Have An Account? '}
+                {mode === 'login' ? "Don't Have An Account? " : 'Already Have An Account? '}
                 <button
                   type="button"
                   onClick={() => switchMode(mode === 'login' ? 'register' : 'login')}
@@ -422,239 +281,124 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             )}
 
             <form onSubmit={handleSubmit} className="space-y-3">
-              {/* STEP 1 FORMS */}
-              {step === 'details' && (
-                <>
-                  {mode === 'register' && (
-                    <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
-                      <User className="w-4 h-4 text-slate-400 shrink-0" />
-                      <input
-                        type="text"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="Enter your full name"
-                        autoComplete="name"
-                        autoFocus
-                        className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-                      />
-                    </div>
-                  )}
+              {/* 1. Username */}
+              <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
+                <User className="w-4 h-4 text-slate-400 shrink-0" />
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder={mode === 'register' ? 'Choose a unique username' : 'Enter your username'}
+                  autoComplete="username"
+                  autoFocus
+                  className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                />
+              </div>
 
+              {/* 2. Password */}
+              <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
+                <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={mode === 'register' ? 'Password (min 6 chars)' : 'Enter password'}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 shrink-0"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {mode === 'register' && (
+                <>
                   <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
-                    <Mail className="w-4 h-4 text-slate-400 shrink-0" />
+                    <Lock className="w-4 h-4 text-slate-400 shrink-0" />
                     <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Enter your email address"
-                      autoComplete="email"
-                      autoFocus={mode !== 'register'}
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Confirm password"
+                      autoComplete="new-password"
                       className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
                     />
-                  </div>
-
-                  {mode === 'register' && (
-                    <>
-                      <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
-                        <Phone className="w-4 h-4 text-slate-400 shrink-0" />
-                        <input
-                          type="tel"
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                          placeholder="Mobile number (optional)"
-                          autoComplete="tel"
-                          className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <StationSelect
-                          stations={stations}
-                          value={homeStationId}
-                          onChange={setHomeStationId}
-                          placeholder="Home Metro Station (optional)..."
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  {mode !== 'forgot' && (
-                    <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
-                      <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={mode === 'register' ? 'Password (min 6 chars)' : 'Enter password'}
-                        autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                        className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((v) => !v)}
-                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 shrink-0"
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-                  )}
-
-                  {mode === 'register' && (
-                    <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
-                      <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                      <input
-                        type={showConfirmPassword ? 'text' : 'password'}
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Confirm password"
-                        autoComplete="new-password"
-                        className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowConfirmPassword((v) => !v)}
-                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 shrink-0"
-                        aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
-                      >
-                        {showConfirmPassword ? (
-                          <EyeOff className="w-4 h-4" />
-                        ) : (
-                          <Eye className="w-4 h-4" />
-                        )}
-                      </button>
-                    </div>
-                  )}
-
-                  {mode !== 'forgot' && (
-                    <div className="flex items-center justify-between pt-0.5 px-1 text-xs">
-                      <label className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300 font-medium cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={rememberMe}
-                          onChange={(e) => setRememberMe(e.target.checked)}
-                          className="w-4 h-4 rounded border-slate-300 text-violet-600 focus:ring-violet-500"
-                        />
-                        <span>Remember me</span>
-                      </label>
-
-                      {mode === 'login' && (
-                        <button
-                          type="button"
-                          onClick={() => switchMode('forgot')}
-                          className="font-semibold text-violet-600 dark:text-violet-400 hover:underline"
-                        >
-                          Forgot Password?
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-
-              {/* STEP 2 EMAIL OTP VERIFICATION SCREEN */}
-              {step === 'otp' && otpChallenge && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
-                    <div className="min-w-0 flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-100 truncate">
-                      <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
-                      <span className="truncate">{otpChallenge.masked_email}</span>
-                    </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        setStep('details');
-                        setError(null);
-                      }}
-                      className="px-2.5 py-1 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 shrink-0"
+                      onClick={() => setShowConfirmPassword((v) => !v)}
+                      className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 shrink-0"
+                      aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
                     >
-                      <ArrowLeft className="w-3 h-3" />
-                      <span>Edit</span>
+                      {showConfirmPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
                     </button>
                   </div>
 
-                  <div className="p-3 rounded-2xl bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 text-violet-900 dark:text-violet-200 text-xs space-y-2">
-                    <div className="flex items-start gap-1.5 leading-snug">
-                      <CheckCircle2 className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0 mt-0.5" />
-                      <span>{otpChallenge.delivery_note}</span>
+                  {/* 3. Nearest Metro Station + GPS Auto-Detect */}
+                  <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        Nearest Metro Station
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleAutoDetectStation}
+                        disabled={locating || submitting}
+                        className="px-2.5 py-1 rounded-xl bg-violet-100 dark:bg-violet-900/60 hover:bg-violet-200 dark:hover:bg-violet-800/70 text-violet-700 dark:text-violet-200 border border-violet-200 dark:border-violet-700 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-60 transition-colors"
+                      >
+                        {locating ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <LocateFixed className="w-3 h-3" />
+                        )}
+                        <span>{locating ? 'Locating...' : 'Auto-Detect'}</span>
+                      </button>
                     </div>
-                    {otpChallenge.preview_email_otp && (
-                      <div className="pt-0.5">
-                        <span className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-violet-200 dark:border-violet-700 text-[11px] font-mono font-bold text-violet-700 dark:text-violet-300">
-                          Email OTP: {otpChallenge.preview_email_otp}
+
+                    <StationSelect
+                      stations={stations}
+                      value={homeStationId}
+                      onChange={handleStationChange}
+                      placeholder="Select or search nearest station..."
+                    />
+
+                    {detectedDistanceKm !== null && selectedStationName && (
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 px-0.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          Detected nearest: <strong>{selectedStationName}</strong> ({detectedDistanceKm.toFixed(1)} km away)
                         </span>
                       </div>
                     )}
-                  </div>
 
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 px-1">
-                      Email OTP (6 digits)
-                    </label>
-                    <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
-                      <Mail className="w-4 h-4 text-violet-500 shrink-0" />
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        value={emailOtp}
-                        onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                        placeholder="Enter 6-digit Email OTP"
-                        autoFocus
-                        className="w-full bg-transparent text-sm font-mono font-bold tracking-[0.25em] text-slate-900 dark:text-slate-100 placeholder:tracking-normal placeholder:font-sans placeholder:font-medium placeholder:text-slate-400 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {mode === 'forgot' && (
-                    <>
-                      <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
-                        <KeyRound className="w-4 h-4 text-slate-400 shrink-0" />
-                        <input
-                          type={showPassword ? 'text' : 'password'}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="New password (min 6 chars)"
-                          autoComplete="new-password"
-                          className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((v) => !v)}
-                          className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 shrink-0"
-                        >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
+                    {locationError && (
+                      <div className="text-[11px] font-medium text-amber-700 dark:text-amber-300 px-0.5">
+                        {locationError}
                       </div>
-                      <div className="flex items-center gap-2.5 bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 focus-within:border-violet-500 rounded-2xl px-3.5 py-2.5 transition-colors">
-                        <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                        <input
-                          type={showConfirmPassword ? 'text' : 'password'}
-                          value={confirmPassword}
-                          onChange={(e) => setConfirmPassword(e.target.value)}
-                          placeholder="Confirm new password"
-                          autoComplete="new-password"
-                          className="w-full bg-transparent text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-                        />
-                      </div>
-                    </>
-                  )}
-
-                  <div className="flex items-center justify-between px-1 text-xs">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      OTP valid for 10 min
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleResendOtp}
-                      disabled={resendCooldown > 0 || submitting}
-                      className="font-bold text-violet-600 dark:text-violet-400 hover:underline disabled:opacity-50"
-                    >
-                      {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
-                    </button>
+                    )}
                   </div>
-                </div>
+                </>
               )}
+
+              <div className="flex items-center justify-between pt-0.5 px-1 text-xs">
+                <label className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300 font-medium cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+                  />
+                  <span>Remember me</span>
+                </label>
+              </div>
 
               {/* Primary Pill CTA Button */}
               <button
@@ -663,17 +407,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 className="w-full py-3 px-4 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 disabled:opacity-60 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-lg shadow-violet-600/25 transition-all mt-2"
               >
                 {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>
-                  {mode === 'login'
-                    ? 'Login'
-                    : mode === 'register'
-                    ? step === 'details'
-                      ? 'Send Email OTP'
-                      : 'Verify & Create Account'
-                    : step === 'details'
-                    ? 'Send Email OTP'
-                    : 'Verify OTP & Reset Password'}
-                </span>
+                <span>{mode === 'login' ? 'Login' : 'Create Account'}</span>
               </button>
             </form>
 

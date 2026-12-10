@@ -45,7 +45,8 @@ CREATE INDEX IF NOT EXISTS idx_stations_line_code ON stations(line_code);
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE,
+    username TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL DEFAULT '',
     email_verified BOOLEAN NOT NULL DEFAULT 0,
     phone_verified BOOLEAN NOT NULL DEFAULT 0,
@@ -53,6 +54,10 @@ CREATE TABLE IF NOT EXISTS users (
     home_station_id TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower
+    ON users (LOWER(username))
+    WHERE username <> '';
 
 CREATE TABLE IF NOT EXISTS otp_challenges (
     id TEXT PRIMARY KEY,

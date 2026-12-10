@@ -1,5 +1,7 @@
 import json
 import os
+import re
+import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,7 +52,8 @@ def ensure_user_tables() -> None:
             CREATE TABLE IF NOT EXISTS users (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
-                email TEXT NOT NULL UNIQUE,
+                username TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
                 phone TEXT NOT NULL DEFAULT '',
                 email_verified BOOLEAN NOT NULL DEFAULT 0,
                 phone_verified BOOLEAN NOT NULL DEFAULT 0,
@@ -101,12 +104,17 @@ def ensure_user_tables() -> None:
             CREATE INDEX IF NOT EXISTS idx_search_history_user ON search_history(user_id, created_at DESC);
             """
         )
-        # Upgrade legacy users table cleanly if email_verified/phone_verified columns are absent
+        # Upgrade legacy users table cleanly if username/verification columns are absent
         existing_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "username" not in existing_cols:
+            conn.execute("ALTER TABLE users ADD COLUMN username TEXT NOT NULL DEFAULT ''")
         if "email_verified" not in existing_cols:
             conn.execute("ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT 0")
         if "phone_verified" not in existing_cols:
             conn.execute("ALTER TABLE users ADD COLUMN phone_verified BOOLEAN NOT NULL DEFAULT 0")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username)) WHERE username <> ''"
+        )
         conn.commit()
 
 
@@ -261,33 +269,30 @@ def get_all_presets() -> List[Preset]:
 
 def _row_to_user(row: sqlite3.Row) -> UserProfile:
     keys = row.keys()
+    username_val = row["username"] if "username" in keys and row["username"] else row["name"]
     return UserProfile(
         id=int(row["id"]),
         name=row["name"],
-        email=row["email"],
-        phone=row["phone"] or "",
+        username=username_val,
         home_station_id=row["home_station_id"] or "",
-        email_verified=bool(row["email_verified"]) if "email_verified" in keys else False,
-        phone_verified=bool(row["phone_verified"]) if "phone_verified" in keys else False,
         created_at=row["created_at"],
     )
 
 
-def get_user_by_email(email: str) -> Optional[dict]:
-    ensure_user_tables()
-    norm = email.strip().lower()
-    with get_connection() as conn:
-        row = conn.execute("SELECT * FROM users WHERE LOWER(email) = ?", (norm,)).fetchone()
-        return dict(row) if row else None
+def _normalize_username_key(username: str) -> str:
+    return re.sub(r"\s+", " ", (username or "").strip()).lower()
 
 
-def get_user_by_phone(phone: str) -> Optional[dict]:
+def get_user_by_username(username: str) -> Optional[dict]:
     ensure_user_tables()
-    norm = phone.strip()
+    norm = _normalize_username_key(username)
     if not norm:
         return None
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM users WHERE phone = ?", (norm,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM users WHERE LOWER(username) = ? OR (username = '' AND LOWER(name) = ?)",
+            (norm, norm),
+        ).fetchone()
         return dict(row) if row else None
 
 
@@ -360,32 +365,30 @@ def consume_otp_challenge(challenge_id: str) -> bool:
 
 
 def create_user(
-    name: str,
-    email: str,
+    username: str,
     password_hash: str,
-    phone: str = "",
     home_station_id: str = "",
-    email_verified: bool = False,
-    phone_verified: bool = False,
+    name: Optional[str] = None,
 ) -> UserProfile:
     ensure_user_tables()
     now_iso = _utc_now_iso()
-    norm_email = email.strip().lower()
+    display = re.sub(r"\s+", " ", (name or username).strip())
+    norm_username = _normalize_username_key(username)
+    # Populate a unique synthetic internal email so legacy SQLite UNIQUE(email) constraints never conflict.
+    synthetic_email = f"u_{secrets.token_hex(12)}@metro.local"
     with get_connection() as conn:
         cur = conn.execute(
             """
             INSERT INTO users (
-                name, email, phone, email_verified, phone_verified,
+                name, username, email, phone, email_verified, phone_verified,
                 password_hash, home_station_id, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, '', 1, 0, ?, ?, ?)
             """,
             (
-                name.strip(),
-                norm_email,
-                phone.strip(),
-                1 if email_verified else 0,
-                1 if phone_verified else 0,
+                display,
+                norm_username,
+                synthetic_email,
                 password_hash,
                 home_station_id.strip(),
                 now_iso,
@@ -400,8 +403,7 @@ def create_user(
 def update_user_profile(
     user_id: int,
     name: Optional[str] = None,
-    email: Optional[str] = None,
-    phone: Optional[str] = None,
+    username: Optional[str] = None,
     home_station_id: Optional[str] = None,
     new_password_hash: Optional[str] = None,
 ) -> Optional[UserProfile]:
@@ -409,15 +411,15 @@ def update_user_profile(
     with get_connection() as conn:
         fields = []
         values: list = []
+        if username is not None:
+            fields.append("username = ?")
+            values.append(_normalize_username_key(username))
+            if name is None:
+                fields.append("name = ?")
+                values.append(re.sub(r"\s+", " ", username.strip()))
         if name is not None:
             fields.append("name = ?")
             values.append(name.strip())
-        if email is not None:
-            fields.append("email = ?")
-            values.append(email.strip().lower())
-        if phone is not None:
-            fields.append("phone = ?")
-            values.append(phone.strip())
         if home_station_id is not None:
             fields.append("home_station_id = ?")
             values.append(home_station_id.strip())

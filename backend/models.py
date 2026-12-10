@@ -181,65 +181,22 @@ class ProgressivePlan(BaseModel):
 # =============================================================================
 
 
-class OtpRequestPayload(BaseModel):
-    purpose: str = "register"  # "register" | "reset_password"
-    email: str
-    phone: str = ""
-
-
-class OtpRequestResponse(BaseModel):
-    challenge_id: str
-    expires_in_seconds: int
-    delivery_mode: str  # "live" | "preview"
-    delivery_note: str
-    masked_email: str
-    masked_phone: str = ""
-    preview_email_otp: Optional[str] = None
-    preview_phone_otp: Optional[str] = None
-
-
-class OtpVerifyPayload(BaseModel):
-    challenge_id: str
-    email_otp: str
-
-
-class OtpVerifyResponse(BaseModel):
-    verification_token: str
-    purpose: str
-    email: str
-    phone: str = ""
-    verified: bool = True
-
-
 class RegisterRequest(BaseModel):
-    name: str
-    email: str
-    phone: str = ""
+    username: str
     password: str
     home_station_id: str = ""
-    verification_token: str
-
-
-class ResetPasswordRequest(BaseModel):
-    email: str
-    phone: str = ""
-    new_password: str
-    verification_token: str
 
 
 class LoginRequest(BaseModel):
-    email: str
+    username: str
     password: str
 
 
 class UserProfile(BaseModel):
     id: int
     name: str
-    email: str
-    phone: str = ""
+    username: str = ""
     home_station_id: str = ""
-    email_verified: bool = False
-    phone_verified: bool = False
     created_at: str
 
 
@@ -251,8 +208,7 @@ class AuthResponse(BaseModel):
 
 class UpdateProfileRequest(BaseModel):
     name: Optional[str] = None
-    email: Optional[str] = None
-    phone: Optional[str] = None
+    username: Optional[str] = None
     home_station_id: Optional[str] = None
     current_password: Optional[str] = None
     new_password: Optional[str] = None

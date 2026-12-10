@@ -246,148 +246,70 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
     unauth = client.get("/api/auth/me")
     assert unauth.status_code == 401
 
-    # 2a. Register without OTP proof token is rejected (403)
-    unverified_reg = client.post(
-        "/api/auth/register",
-        json={
-            "name": "Paras Singh",
-            "email": "paras@example.com",
-            "phone": "9876543210",
-            "password": "secret123",
-            "home_station_id": "UTTAM_NAGAR_WEST",
-            "verification_token": "forged.token",
-        },
-    )
-    assert unverified_reg.status_code == 403
-
-    # 2b. Request Email OTP (mobile optional)
-    otp_req = client.post(
-        "/api/auth/otp/request",
-        json={
-            "purpose": "register",
-            "email": "paras@example.com",
-            "phone": "9876543210",
-        },
-    )
-    assert otp_req.status_code == 200
-    otp_data = otp_req.json()
-    cid = otp_data["challenge_id"]
-    assert otp_data["delivery_mode"] == "preview"
-    assert len(otp_data["preview_email_otp"]) == 6
-
-    # Wrong OTP fails and decrements attempts
-    bad_verify = client.post(
-        "/api/auth/otp/verify",
-        json={"challenge_id": cid, "email_otp": "000000"},
-    )
-    assert bad_verify.status_code == 400
-    assert "Email OTP is incorrect" in bad_verify.json()["detail"]
-
-    # Correct Email OTP returns single-use verification_token
-    verify_res = client.post(
-        "/api/auth/otp/verify",
-        json={
-            "challenge_id": cid,
-            "email_otp": otp_data["preview_email_otp"],
-        },
-    )
-    assert verify_res.status_code == 200
-    ver_token = verify_res.json()["verification_token"]
-
-    # Registering with mismatched email rejects proof token
-    mismatch_reg = client.post(
-        "/api/auth/register",
-        json={
-            "name": "Paras Singh",
-            "email": "other@example.com",
-            "phone": "9876543210",
-            "password": "secret123",
-            "home_station_id": "UTTAM_NAGAR_WEST",
-            "verification_token": ver_token,
-        },
-    )
-    assert mismatch_reg.status_code == 403
-
-    # Register user with genuine Email OTP proof
+    # 2. Register with username, password, and nearest metro station
     reg = client.post(
         "/api/auth/register",
         json={
-            "name": "Paras Singh",
-            "email": "paras@example.com",
-            "phone": "9876543210",
+            "username": "Paras Singh",
             "password": "secret123",
             "home_station_id": "UTTAM_NAGAR_WEST",
-            "verification_token": ver_token,
         },
     )
     assert reg.status_code == 201
     reg_data = reg.json()
     assert reg_data["user"]["name"] == "Paras Singh"
-    assert reg_data["user"]["email"] == "paras@example.com"
-    assert reg_data["user"]["phone"] == "+919876543210"
-    assert reg_data["user"]["email_verified"] is True
-    assert reg_data["user"]["phone_verified"] is False
+    assert reg_data["user"]["username"] == "paras singh"
     assert reg_data["user"]["home_station_id"] == "UTTAM_NAGAR_WEST"
     token = reg_data["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    # 3. Duplicate email OTP request returns 409 Conflict
-    dup_otp = client.post(
-        "/api/auth/otp/request",
-        json={"purpose": "register", "email": "PARAS@example.com", "phone": ""},
-    )
-    assert dup_otp.status_code == 409
-
-    # 4. Forgot password via Email OTP reset flow
-    reset_otp = client.post(
-        "/api/auth/otp/request",
-        json={"purpose": "reset_password", "email": "paras@example.com"},
-    )
-    assert reset_otp.status_code == 200
-    r_data = reset_otp.json()
-    r_verify = client.post(
-        "/api/auth/otp/verify",
+    # 3. Case-insensitive duplicate username returns 409 Conflict
+    dup_reg = client.post(
+        "/api/auth/register",
         json={
-            "challenge_id": r_data["challenge_id"],
-            "email_otp": r_data["preview_email_otp"],
+            "username": "PARAS  singh",
+            "password": "anotherpassword",
+            "home_station_id": "RAJIV_CHOWK",
         },
     )
-    assert r_verify.status_code == 200
-    reset_res = client.post(
-        "/api/auth/reset-password",
-        json={
-            "email": "paras@example.com",
-            "new_password": "newsecret456",
-            "verification_token": r_verify.json()["verification_token"],
-        },
-    )
-    assert reset_res.status_code == 200
+    assert dup_reg.status_code == 409
 
     # Bad password login returns 401
     bad_login = client.post(
         "/api/auth/login",
-        json={"email": "paras@example.com", "password": "secret123"},
+        json={"username": "paras singh", "password": "wrongpassword"},
     )
     assert bad_login.status_code == 401
 
-    # 5. Valid login with reset password returns token & email_verified
+    # 4. Valid case-insensitive login returns user + token
     good_login = client.post(
         "/api/auth/login",
-        json={"email": "paras@example.com", "password": "newsecret456"},
+        json={"username": "PARAS SINGH", "password": "secret123"},
     )
     assert good_login.status_code == 200
     assert good_login.json()["user"]["id"] == reg_data["user"]["id"]
-    assert good_login.json()["user"]["email_verified"] is True
+    assert good_login.json()["user"]["username"] == "paras singh"
 
-    # 6. Update personal details & password
+    # 5. Update personal details, username, nearest station & password
     upd = client.patch(
         "/api/auth/me",
         headers=headers,
-        json={"name": "Paras S.", "home_station_id": "RAJOURI_GARDEN"},
+        json={
+            "username": "paras_delhi",
+            "name": "Paras S.",
+            "home_station_id": "RAJOURI_GARDEN",
+            "current_password": "secret123",
+            "new_password": "newsecret456",
+        },
     )
     assert upd.status_code == 200
     assert upd.json()["name"] == "Paras S."
+    assert upd.json()["username"] == "paras_delhi"
     assert upd.json()["home_station_id"] == "RAJOURI_GARDEN"
+
+    # Old password fails after update, new password succeeds
+    assert client.post("/api/auth/login", json={"username": "paras_delhi", "password": "secret123"}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "paras_delhi", "password": "newsecret456"}).status_code == 200
 
     # 7. Save search history -> automatically populates saved_members (Previous Members)
     hist_res = client.post(

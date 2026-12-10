@@ -10,11 +10,6 @@ import {
   ProgressivePlan,
   RegisterRequest,
   LoginRequest,
-  ResetPasswordRequest,
-  OtpRequestPayload,
-  OtpRequestResponse,
-  OtpVerifyPayload,
-  OtpVerifyResponse,
   AuthResponse,
   UserProfile,
   UpdateProfileRequest,
@@ -42,13 +37,10 @@ import {
   loginSupabase,
   logoutSupabase,
   registerSupabase,
-  requestAuthOtpSupabase,
-  resetPasswordSupabase,
   saveUserHistorySupabase,
   saveUserMemberSupabase,
   SupabaseApiError,
   updateMeSupabase,
-  verifyAuthOtpSupabase,
 } from '../utils/supabaseClient';
 
 import {
@@ -61,12 +53,9 @@ import {
   LocalAuthError,
   loginLocal,
   registerLocal,
-  requestAuthOtpLocal,
-  resetPasswordLocal,
   saveUserHistoryLocal,
   saveUserMemberLocal,
   updateMeLocal,
-  verifyAuthOtpLocal,
 } from '../utils/localAuth';
 
 const API_BASE = '/api';
@@ -271,40 +260,6 @@ export async function hasStoredSession(): Promise<boolean> {
   return Boolean(getStoredAuthToken());
 }
 
-export async function requestAuthOtp(payload: OtpRequestPayload): Promise<OtpRequestResponse> {
-  if (isSupabaseConfigured()) {
-    return runSupabaseCall(() => requestAuthOtpSupabase(payload));
-  }
-  return withFallback(
-    async () => {
-      const res = await fetch(`${API_BASE}/auth/otp/request`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return handleResponse<OtpRequestResponse>(res);
-    },
-    () => requestAuthOtpLocal(payload)
-  );
-}
-
-export async function verifyAuthOtp(payload: OtpVerifyPayload): Promise<OtpVerifyResponse> {
-  if (isSupabaseConfigured()) {
-    return runSupabaseCall(() => verifyAuthOtpSupabase(payload));
-  }
-  return withFallback(
-    async () => {
-      const res = await fetch(`${API_BASE}/auth/otp/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return handleResponse<OtpVerifyResponse>(res);
-    },
-    () => verifyAuthOtpLocal(payload)
-  );
-}
-
 export async function registerUser(
   payload: RegisterRequest,
   rememberMe = true
@@ -322,28 +277,6 @@ export async function registerUser(
       return handleResponse<AuthResponse>(res);
     },
     () => registerLocal(payload)
-  );
-  setStoredAuthToken(data.access_token, rememberMe);
-  return data;
-}
-
-export async function resetPasswordWithOtp(
-  payload: ResetPasswordRequest,
-  rememberMe = true
-): Promise<AuthResponse> {
-  if (isSupabaseConfigured()) {
-    return runSupabaseCall(() => resetPasswordSupabase(payload, rememberMe));
-  }
-  const data = await withFallback(
-    async () => {
-      const res = await fetch(`${API_BASE}/auth/reset-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return handleResponse<AuthResponse>(res);
-    },
-    () => resetPasswordLocal(payload)
   );
   setStoredAuthToken(data.access_token, rememberMe);
   return data;

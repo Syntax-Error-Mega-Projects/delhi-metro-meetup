@@ -1,8 +1,6 @@
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 import re
-import secrets
-import time
 from typing import List
 
 from models import (
@@ -13,15 +11,10 @@ from models import (
     LoginRequest,
     MeetupBreakdownResponse,
     MeetupOption,
-    OtpRequestPayload,
-    OtpRequestResponse,
-    OtpVerifyPayload,
-    OtpVerifyResponse,
     Preset,
     ProgressivePlan,
     ProgressivePlanRequest,
     RegisterRequest,
-    ResetPasswordRequest,
     SavedMemberItem,
     SavedMemberRequest,
     SearchHistoryCreate,
@@ -275,256 +268,78 @@ def plan_progressive_meetup(req: ProgressivePlanRequest):
 # Authentication, Profile, Previous Searches & Saved Members Endpoints
 # =============================================================================
 
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_USERNAME_RE = re.compile(r"^[a-zA-Z0-9._\- ]+$")
 
 
-def _validate_user_fields(name: str | None = None, email: str | None = None, password: str | None = None, home_station_id: str | None = None):
-    if name is not None and not name.strip():
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Full name cannot be empty.")
-    if email is not None and not _EMAIL_RE.match(email.strip()):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please enter a valid email address.")
-    if password is not None and len(password) < 6:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must be at least 6 characters.")
-    if home_station_id:
-        if not database.get_station_by_id(home_station_id.strip()):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Home station '{home_station_id}' not found.")
-
-
-def _normalize_optional_phone(raw_phone: str) -> str:
-    cleaned = (raw_phone or "").strip()
-    if not cleaned:
-        return ""
-    return auth.normalize_phone(cleaned)
-
-
-@app.post("/api/auth/otp/request", response_model=OtpRequestResponse)
-def request_auth_otp(req: OtpRequestPayload):
-    """Generates a 6-digit Email OTP challenge with 10-minute expiry."""
-    purpose = (req.purpose or "register").strip().lower()
-    if purpose not in ("register", "reset_password"):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OTP purpose.")
-
-    norm_email = (req.email or "").strip().lower()
-    if not _EMAIL_RE.match(norm_email):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please enter a valid email address.")
-
-    try:
-        norm_phone = _normalize_optional_phone(req.phone)
-    except ValueError as err:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
-
-    if purpose == "register":
-        if database.get_user_by_email(norm_email):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="An account with this email already exists.",
-            )
-        if norm_phone and database.get_user_by_phone(norm_phone):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="An account with this mobile number already exists.",
-            )
-    else:
-        existing = database.get_user_by_email(norm_email)
-        if not existing:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No account found with this email address.",
-            )
-
-    challenge_id = secrets.token_urlsafe(18)
-    email_otp = auth.generate_otp_code()
-    expires_at = int(time.time()) + 600
-
-    database.create_otp_challenge(
-        challenge_id=challenge_id,
-        purpose=purpose,
-        email=norm_email,
-        phone=norm_phone,
-        email_code_hash=auth.hash_otp_code(challenge_id, "email", email_otp),
-        phone_code_hash="",
-        expires_at=expires_at,
-    )
-
-    email_sent = auth.try_send_email_otp(norm_email, email_otp, purpose)
-    if email_sent:
-        delivery_mode = "live"
-        delivery_note = f"6-digit OTP sent to {auth.mask_email(norm_email)}. Check your inbox."
-    else:
-        delivery_mode = "preview"
-        delivery_note = (
-            "Local dev server has no SMTP gateway configured — enter the generated Email OTP below to verify."
+def _normalize_username(raw: str) -> tuple[str, str]:
+    display = re.sub(r"\s+", " ", (raw or "").strip())
+    if len(display) < 2 or len(display) > 32:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username must be 2 to 32 characters.",
         )
-
-    return OtpRequestResponse(
-        challenge_id=challenge_id,
-        expires_in_seconds=600,
-        delivery_mode=delivery_mode,
-        delivery_note=delivery_note,
-        masked_email=auth.mask_email(norm_email),
-        masked_phone=auth.mask_phone(norm_phone) if norm_phone else "",
-        preview_email_otp=None if email_sent else email_otp,
-    )
+    if not _USERNAME_RE.match(display):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username can use letters, numbers, spaces, dots, underscores, or hyphens.",
+        )
+    return display, display.lower()
 
 
-@app.post("/api/auth/otp/verify", response_model=OtpVerifyResponse)
-def verify_auth_otp(req: OtpVerifyPayload):
-    """Verifies Email OTP against salted HMAC hash and returns a single-use proof token."""
-    challenge = database.get_otp_challenge(req.challenge_id)
-    if not challenge:
+def _validate_station_if_present(home_station_id: str | None):
+    if home_station_id and not database.get_station_by_id(home_station_id.strip()):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Verification session not found. Please request a new OTP.",
+            detail=f"Nearest station '{home_station_id}' not found.",
         )
-    if challenge.get("consumed_at"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Verification challenge already used. Please request a new OTP.",
-        )
-    if int(time.time()) > int(challenge["expires_at"]):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="OTP expired after 10 minutes. Please resend OTP.",
-        )
-    if int(challenge["attempts"]) >= 5:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many incorrect OTP attempts. Please request a new Email OTP.",
-        )
-
-    email_ok = auth.verify_otp_code(
-        req.challenge_id, "email", req.email_otp, challenge["email_code_hash"]
-    )
-    if not email_ok:
-        attempts = database.increment_otp_attempts(req.challenge_id)
-        remaining = max(0, 5 - attempts)
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS if remaining == 0 else status.HTTP_400_BAD_REQUEST,
-            detail=f"Email OTP is incorrect. {remaining} attempt{'s' if remaining != 1 else ''} remaining.",
-        )
-
-    database.mark_otp_challenge_verified(req.challenge_id)
-    proof_token = auth.create_otp_verification_token(
-        challenge_id=req.challenge_id,
-        purpose=challenge["purpose"],
-        email=challenge["email"],
-        phone=challenge["phone"],
-    )
-    return OtpVerifyResponse(
-        verification_token=proof_token,
-        purpose=challenge["purpose"],
-        email=challenge["email"],
-        phone=challenge["phone"],
-        verified=True,
-    )
-
-
-def _require_verified_otp_token(verification_token: str, expected_purpose: str, email: str) -> str:
-    payload = auth.decode_otp_verification_token(verification_token or "")
-    if not payload or payload.get("purpose") != expected_purpose:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Please verify your Email OTP before continuing.",
-        )
-    if payload.get("email") != email.strip().lower():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Verified OTP does not match the entered email address.",
-        )
-    challenge_id = str(payload.get("cid") or "")
-    if not challenge_id or not database.consume_otp_challenge(challenge_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="OTP verification expired or already used. Please request a fresh OTP.",
-        )
-    return challenge_id
 
 
 @app.post("/api/auth/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def register_user(req: RegisterRequest):
-    """Registers a new user account only after Email OTP is verified."""
-    _validate_user_fields(
-        name=req.name,
-        email=req.email,
-        password=req.password,
-        home_station_id=req.home_station_id,
-    )
-    try:
-        norm_phone = _normalize_optional_phone(req.phone)
-    except ValueError as err:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
+    """Registers a new user account with username, password, and nearest metro station."""
+    display_username, username_key = _normalize_username(req.username)
+    if len(req.password or "") < 6:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password must be at least 6 characters.",
+        )
+    _validate_station_if_present(req.home_station_id)
 
-    norm_email = req.email.strip().lower()
-    if database.get_user_by_email(norm_email):
+    if database.get_user_by_username(username_key):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email already exists.",
+            detail="This username is already taken.",
         )
-    if norm_phone and database.get_user_by_phone(norm_phone):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this mobile number already exists.",
-        )
-
-    _require_verified_otp_token(req.verification_token, "register", norm_email)
 
     pw_hash = auth.hash_password(req.password)
     user = database.create_user(
-        name=req.name,
-        email=norm_email,
+        username=username_key,
+        name=display_username,
         password_hash=pw_hash,
-        phone=norm_phone,
         home_station_id=req.home_station_id,
-        email_verified=True,
-        phone_verified=False,
     )
-    token = auth.create_access_token(user.id, user.email)
+    token = auth.create_access_token(user.id, user.username or user.name)
     return AuthResponse(access_token=token, user=user)
-
-
-@app.post("/api/auth/reset-password", response_model=AuthResponse)
-def reset_password(req: ResetPasswordRequest):
-    """Resets password using a verified Email OTP proof token."""
-    norm_email = req.email.strip().lower()
-    _validate_user_fields(email=norm_email, password=req.new_password)
-
-    existing = database.get_user_by_email(norm_email)
-    if not existing:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User account not found.")
-
-    _require_verified_otp_token(req.verification_token, "reset_password", norm_email)
-
-    pw_hash = auth.hash_password(req.new_password)
-    updated = database.update_user_profile(
-        user_id=int(existing["id"]),
-        new_password_hash=pw_hash,
-    )
-    if not updated:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
-    token = auth.create_access_token(updated.id, updated.email)
-    return AuthResponse(access_token=token, user=updated)
 
 
 @app.post("/api/auth/login", response_model=AuthResponse)
 def login_user(req: LoginRequest):
-    """Authenticates an existing user and returns a signed bearer token + profile."""
-    existing = database.get_user_by_email(req.email)
+    """Authenticates an existing user by username and password."""
+    norm_username = re.sub(r"\s+", " ", (req.username or "").strip()).lower()
+    existing = database.get_user_by_username(norm_username)
     if not existing or not auth.verify_password(req.password, existing["password_hash"]):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password.",
+            detail="Invalid username or password.",
         )
     user = UserProfile(
         id=int(existing["id"]),
         name=existing["name"],
-        email=existing["email"],
-        phone=existing["phone"] or "",
+        username=existing.get("username") or existing["name"],
         home_station_id=existing["home_station_id"] or "",
-        email_verified=bool(existing.get("email_verified", False)),
-        phone_verified=bool(existing.get("phone_verified", False)),
         created_at=existing["created_at"],
     )
-    token = auth.create_access_token(user.id, user.email)
+    token = auth.create_access_token(user.id, user.username or user.name)
     return AuthResponse(access_token=token, user=user)
 
 
@@ -537,39 +352,42 @@ def get_me(user_id: int = Depends(auth.get_current_user_id)):
     return UserProfile(
         id=int(row["id"]),
         name=row["name"],
-        email=row["email"],
-        phone=row["phone"] or "",
+        username=row.get("username") or row["name"],
         home_station_id=row["home_station_id"] or "",
-        email_verified=bool(row.get("email_verified", False)),
-        phone_verified=bool(row.get("phone_verified", False)),
         created_at=row["created_at"],
     )
 
 
 @app.patch("/api/auth/me", response_model=UserProfile)
 def update_me(req: UpdateProfileRequest, user_id: int = Depends(auth.get_current_user_id)):
-    """Updates personal details (name, email, phone, home station) or password."""
+    """Updates personal details (username, display name, nearest station) or password."""
     existing = database.get_user_by_id(user_id)
     if not existing:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
-    _validate_user_fields(
-        name=req.name,
-        email=req.email,
-        password=req.new_password if req.new_password else None,
-        home_station_id=req.home_station_id if req.home_station_id else None,
-    )
+    if req.name is not None and not req.name.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Display name cannot be empty.")
 
-    if req.email is not None and req.email.strip().lower() != existing["email"].lower():
-        conflict = database.get_user_by_email(req.email)
+    username_to_save = None
+    if req.username is not None:
+        _, username_key = _normalize_username(req.username)
+        conflict = database.get_user_by_username(username_key)
         if conflict and int(conflict["id"]) != user_id:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Another account already uses this email address.",
+                detail="This username is already taken.",
             )
+        username_to_save = username_key
+
+    _validate_station_if_present(req.home_station_id if req.home_station_id else None)
 
     new_pw_hash = None
     if req.new_password:
+        if len(req.new_password) < 6:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Password must be at least 6 characters.",
+            )
         if not req.current_password or not auth.verify_password(req.current_password, existing["password_hash"]):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -580,8 +398,7 @@ def update_me(req: UpdateProfileRequest, user_id: int = Depends(auth.get_current
     updated = database.update_user_profile(
         user_id=user_id,
         name=req.name,
-        email=req.email,
-        phone=req.phone,
+        username=username_to_save,
         home_station_id=req.home_station_id,
         new_password_hash=new_pw_hash,
     )
