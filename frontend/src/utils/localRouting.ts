@@ -1325,3 +1325,19 @@ export function suggestDestinationsLocal(req: SuggestDestinationsRequest): Sugge
   scored.sort((a, b) => a.score - b.score);
   return scored.slice(0, maxResults);
 }
+
+/**
+ * Estimates fastest metro transit time (minutes) between any two stations on the network.
+ */
+export function estimateMetroRideMinutes(
+  fromStationId: string,
+  toStationId: string,
+  includeUnderConstruction = true
+): number | null {
+  if (!fromStationId || !toStationId) return null;
+  if (fromStationId === toStationId) return 0;
+  const adj = buildAdjGraph(includeUnderConstruction);
+  const costs = dijkstraAllCosts(fromStationId, adj);
+  const dist = costs.get(toStationId);
+  return dist !== undefined ? Math.round(dist * 10) / 10 : null;
+}

@@ -110,6 +110,8 @@ def ensure_user_tables() -> None:
                 host_name TEXT NOT NULL DEFAULT 'Host',
                 destination_station_id TEXT NOT NULL DEFAULT '',
                 start_time TEXT NOT NULL DEFAULT '',
+                time_mode TEXT NOT NULL DEFAULT 'depart',
+                target_arrival_time TEXT NOT NULL DEFAULT '',
                 include_under_construction BOOLEAN NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
@@ -123,6 +125,11 @@ def ensure_user_tables() -> None:
                 origin_station_id TEXT NOT NULL DEFAULT '',
                 reach_buffer_min INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL DEFAULT 'planning',
+                latitude REAL,
+                longitude REAL,
+                nearest_station_id TEXT NOT NULL DEFAULT '',
+                nearest_station_distance_km REAL,
+                location_updated_at TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL,
                 UNIQUE(room_code, client_id),
                 FOREIGN KEY(room_code) REFERENCES meetup_rooms(room_code) ON DELETE CASCADE
@@ -131,7 +138,7 @@ def ensure_user_tables() -> None:
             CREATE INDEX IF NOT EXISTS idx_meetup_room_members_room ON meetup_room_members(room_code, id);
             """
         )
-        # Upgrade legacy users table cleanly if username/verification columns are absent
+        # Upgrade legacy users/room tables cleanly if new columns are absent
         existing_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "username" not in existing_cols:
             conn.execute("ALTER TABLE users ADD COLUMN username TEXT NOT NULL DEFAULT ''")
@@ -142,6 +149,24 @@ def ensure_user_tables() -> None:
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username)) WHERE username <> ''"
         )
+
+        room_cols = {r["name"] for r in conn.execute("PRAGMA table_info(meetup_rooms)").fetchall()}
+        if "time_mode" not in room_cols:
+            conn.execute("ALTER TABLE meetup_rooms ADD COLUMN time_mode TEXT NOT NULL DEFAULT 'depart'")
+        if "target_arrival_time" not in room_cols:
+            conn.execute("ALTER TABLE meetup_rooms ADD COLUMN target_arrival_time TEXT NOT NULL DEFAULT ''")
+
+        rm_cols = {r["name"] for r in conn.execute("PRAGMA table_info(meetup_room_members)").fetchall()}
+        if "latitude" not in rm_cols:
+            conn.execute("ALTER TABLE meetup_room_members ADD COLUMN latitude REAL")
+        if "longitude" not in rm_cols:
+            conn.execute("ALTER TABLE meetup_room_members ADD COLUMN longitude REAL")
+        if "nearest_station_id" not in rm_cols:
+            conn.execute("ALTER TABLE meetup_room_members ADD COLUMN nearest_station_id TEXT NOT NULL DEFAULT ''")
+        if "nearest_station_distance_km" not in rm_cols:
+            conn.execute("ALTER TABLE meetup_room_members ADD COLUMN nearest_station_distance_km REAL")
+        if "location_updated_at" not in rm_cols:
+            conn.execute("ALTER TABLE meetup_room_members ADD COLUMN location_updated_at TEXT NOT NULL DEFAULT ''")
         conn.commit()
 
 
@@ -652,15 +677,23 @@ def get_meetup_room(room_code: str) -> Optional[MeetupRoomState]:
                 origin_station_id=r["origin_station_id"] or "",
                 reach_buffer_min=int(r["reach_buffer_min"] or 0),
                 status=r["status"] or "planning",
+                latitude=r["latitude"] if "latitude" in r.keys() else None,
+                longitude=r["longitude"] if "longitude" in r.keys() else None,
+                nearest_station_id=r["nearest_station_id"] or "" if "nearest_station_id" in r.keys() else "",
+                nearest_station_distance_km=r["nearest_station_distance_km"] if "nearest_station_distance_km" in r.keys() else None,
+                location_updated_at=r["location_updated_at"] or "" if "location_updated_at" in r.keys() else "",
                 updated_at=r["updated_at"],
             )
             for r in rows
         ]
+        room_keys = room.keys()
         return MeetupRoomState(
             room_code=room["room_code"],
             host_name=room["host_name"],
             destination_station_id=room["destination_station_id"] or "",
             start_time=room["start_time"] or "",
+            time_mode=room["time_mode"] if "time_mode" in room_keys and room["time_mode"] else "depart",
+            target_arrival_time=room["target_arrival_time"] if "target_arrival_time" in room_keys else "",
             include_under_construction=bool(room["include_under_construction"]),
             created_at=room["created_at"],
             updated_at=room["updated_at"],
@@ -675,13 +708,20 @@ def create_meetup_room(
     reach_buffer_min: int = 0,
     destination_station_id: str = "",
     start_time: str = "",
+    time_mode: str = "depart",
+    target_arrival_time: str = "",
     include_under_construction: bool = False,
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    nearest_station_id: str = "",
+    nearest_station_distance_km: Optional[float] = None,
     initial_friends: Optional[List[FriendInput]] = None,
 ) -> MeetupRoomState:
     ensure_user_tables()
     now_iso = _utc_now_iso()
     code = _generate_room_code()
     clean_host = (host_name or "Host").strip() or "Host"
+    clean_mode = "arrive" if time_mode == "arrive" else "depart"
     with get_connection() as conn:
         for _ in range(5):
             exists = conn.execute("SELECT 1 FROM meetup_rooms WHERE room_code = ?", (code,)).fetchone()
@@ -692,34 +732,48 @@ def create_meetup_room(
             """
             INSERT INTO meetup_rooms (
                 room_code, host_name, destination_station_id, start_time,
-                include_under_construction, created_at, updated_at
+                time_mode, target_arrival_time, include_under_construction, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 code,
                 clean_host,
                 destination_station_id.strip(),
                 start_time.strip(),
+                clean_mode,
+                target_arrival_time.strip(),
                 1 if include_under_construction else 0,
                 now_iso,
                 now_iso,
             ),
         )
+        loc_iso = now_iso if (latitude is not None and longitude is not None) else ""
         if initial_friends:
             for idx, fr in enumerate(initial_friends):
                 f_cid = client_id if idx == 0 else f"seed_{idx}_{secrets.token_hex(4)}"
+                f_lat = latitude if idx == 0 else None
+                f_lng = longitude if idx == 0 else None
+                f_near = nearest_station_id if idx == 0 else ""
+                f_dist = nearest_station_distance_km if idx == 0 else None
+                f_loc_iso = loc_iso if idx == 0 else ""
                 conn.execute(
                     """
                     INSERT INTO meetup_room_members (
                         room_code, client_id, member_name, origin_station_id,
-                        reach_buffer_min, status, updated_at
+                        reach_buffer_min, status, latitude, longitude,
+                        nearest_station_id, nearest_station_distance_km, location_updated_at, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, 'planning', ?)
+                    VALUES (?, ?, ?, ?, ?, 'planning', ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(room_code, client_id) DO UPDATE SET
                         member_name = excluded.member_name,
                         origin_station_id = excluded.origin_station_id,
                         reach_buffer_min = excluded.reach_buffer_min,
+                        latitude = excluded.latitude,
+                        longitude = excluded.longitude,
+                        nearest_station_id = excluded.nearest_station_id,
+                        nearest_station_distance_km = excluded.nearest_station_distance_km,
+                        location_updated_at = excluded.location_updated_at,
                         updated_at = excluded.updated_at
                     """,
                     (
@@ -728,6 +782,11 @@ def create_meetup_room(
                         (fr.name or f"Member {idx + 1}").strip(),
                         (fr.origin_station_id or "").strip(),
                         int(fr.reach_buffer_min or 0),
+                        f_lat,
+                        f_lng,
+                        f_near.strip(),
+                        f_dist,
+                        f_loc_iso,
                         now_iso,
                     ),
                 )
@@ -736,11 +795,24 @@ def create_meetup_room(
                 """
                 INSERT INTO meetup_room_members (
                     room_code, client_id, member_name, origin_station_id,
-                    reach_buffer_min, status, updated_at
+                    reach_buffer_min, status, latitude, longitude,
+                    nearest_station_id, nearest_station_distance_km, location_updated_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, 'planning', ?)
+                VALUES (?, ?, ?, ?, ?, 'planning', ?, ?, ?, ?, ?, ?)
                 """,
-                (code, client_id, clean_host, origin_station_id.strip(), int(reach_buffer_min or 0), now_iso),
+                (
+                    code,
+                    client_id,
+                    clean_host,
+                    origin_station_id.strip(),
+                    int(reach_buffer_min or 0),
+                    latitude,
+                    longitude,
+                    nearest_station_id.strip(),
+                    nearest_station_distance_km,
+                    loc_iso,
+                    now_iso,
+                ),
             )
         conn.commit()
     return get_meetup_room(code)  # type: ignore
@@ -750,6 +822,8 @@ def update_meetup_room_settings(
     room_code: str,
     destination_station_id: Optional[str] = None,
     start_time: Optional[str] = None,
+    time_mode: Optional[str] = None,
+    target_arrival_time: Optional[str] = None,
     include_under_construction: Optional[bool] = None,
 ) -> Optional[MeetupRoomState]:
     ensure_user_tables()
@@ -767,6 +841,12 @@ def update_meetup_room_settings(
         if start_time is not None:
             fields.append("start_time = ?")
             values.append(start_time.strip())
+        if time_mode is not None:
+            fields.append("time_mode = ?")
+            values.append("arrive" if time_mode == "arrive" else "depart")
+        if target_arrival_time is not None:
+            fields.append("target_arrival_time = ?")
+            values.append(target_arrival_time.strip())
         if include_under_construction is not None:
             fields.append("include_under_construction = ?")
             values.append(1 if include_under_construction else 0)
@@ -783,10 +863,16 @@ def upsert_meetup_room_member(
     origin_station_id: str = "",
     reach_buffer_min: int = 0,
     status_val: str = "planning",
+    latitude: Optional[float] = None,
+    longitude: Optional[float] = None,
+    nearest_station_id: str = "",
+    nearest_station_distance_km: Optional[float] = None,
+    location_updated_at: Optional[str] = None,
 ) -> Optional[MeetupRoomState]:
     ensure_user_tables()
     code = _normalize_room_code(room_code)
     now_iso = _utc_now_iso()
+    loc_iso = location_updated_at or (now_iso if (latitude is not None and longitude is not None) else "")
     with get_connection() as conn:
         room = conn.execute("SELECT 1 FROM meetup_rooms WHERE room_code = ?", (code,)).fetchone()
         if not room:
@@ -795,14 +881,20 @@ def upsert_meetup_room_member(
             """
             INSERT INTO meetup_room_members (
                 room_code, client_id, member_name, origin_station_id,
-                reach_buffer_min, status, updated_at
+                reach_buffer_min, status, latitude, longitude,
+                nearest_station_id, nearest_station_distance_km, location_updated_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(room_code, client_id) DO UPDATE SET
                 member_name = excluded.member_name,
                 origin_station_id = excluded.origin_station_id,
                 reach_buffer_min = excluded.reach_buffer_min,
                 status = excluded.status,
+                latitude = COALESCE(excluded.latitude, meetup_room_members.latitude),
+                longitude = COALESCE(excluded.longitude, meetup_room_members.longitude),
+                nearest_station_id = CASE WHEN excluded.nearest_station_id <> '' THEN excluded.nearest_station_id ELSE meetup_room_members.nearest_station_id END,
+                nearest_station_distance_km = COALESCE(excluded.nearest_station_distance_km, meetup_room_members.nearest_station_distance_km),
+                location_updated_at = CASE WHEN excluded.location_updated_at <> '' THEN excluded.location_updated_at ELSE meetup_room_members.location_updated_at END,
                 updated_at = excluded.updated_at
             """,
             (
@@ -812,6 +904,11 @@ def upsert_meetup_room_member(
                 origin_station_id.strip(),
                 int(max(0, min(120, reach_buffer_min))),
                 (status_val or "planning").strip(),
+                latitude,
+                longitude,
+                nearest_station_id.strip(),
+                nearest_station_distance_km,
+                loc_iso,
                 now_iso,
             ),
         )

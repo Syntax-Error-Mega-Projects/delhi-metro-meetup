@@ -9,6 +9,7 @@ import {
 import { getFriendColor, getLineMetaByCodeOrName, LINE_CONFIG } from '../constants/lines';
 import { LineBadge } from './LineBadge';
 import { matchLandmarkForStation } from '../data/landmarks';
+import { MemberLiveTelemetry } from '../utils/liveLocationEngine';
 import {
   Compass,
   Flag,
@@ -34,6 +35,7 @@ interface MetroMapProps {
   darkMode?: boolean;
   focusTarget: { id: string; seq: number } | null;
   fitTrigger: number;
+  liveTelemetries?: MemberLiveTelemetry[];
   onChangeClickMode: (mode: MapClickMode) => void;
   onAddMemberAtStation: (station: Station) => void;
   onAssignFriendOrigin: (friendIndex: number, station: Station) => void;
@@ -191,6 +193,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
   darkMode = false,
   focusTarget,
   fitTrigger,
+  liveTelemetries = [],
   onChangeClickMode,
   onAddMemberAtStation,
   onAssignFriendOrigin,
@@ -1306,6 +1309,72 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                     <text y={2.5} textAnchor="middle" fontSize="9" fontWeight="800" fill="#FFFFFF">
                       {lp.callout.label}
                     </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
+
+          {/* Live Room GPS Member Locations & Auto-ETA Markers */}
+          {liveTelemetries.length > 0 && (
+            <g style={{ pointerEvents: 'none' }}>
+              {liveTelemetries.map((tel, idx) => {
+                if (!tel.mapCoords) return null;
+                const color = getFriendColor(idx);
+                const { x, y, tetherToStation } = tel.mapCoords;
+                const labelW = Math.max(76, tel.mapLabel.length * 5.6 + 16);
+
+                return (
+                  <g key={`live-${tel.clientId}`}>
+                    {tetherToStation && tetherToStation.map_x != null && tetherToStation.map_y != null && (
+                      <line
+                        x1={x}
+                        y1={y}
+                        x2={tetherToStation.map_x}
+                        y2={tetherToStation.map_y}
+                        stroke={color}
+                        strokeWidth={2.2}
+                        strokeDasharray="5 4"
+                        opacity={0.78}
+                      />
+                    )}
+                    <g transform={`translate(${x}, ${y})`}>
+                      {/* Pulsing Live Beacon Ring */}
+                      <circle r={17} fill={color} opacity={0.22}>
+                        <animate
+                          attributeName="r"
+                          values="12;23;12"
+                          dur="2s"
+                          repeatCount="indefinite"
+                        />
+                        <animate
+                          attributeName="opacity"
+                          values="0.35;0.05;0.35"
+                          dur="2s"
+                          repeatCount="indefinite"
+                        />
+                      </circle>
+                      <circle r={10} fill={color} stroke="#FFFFFF" strokeWidth={2.5} />
+                      <text y={3.5} textAnchor="middle" fontSize="9.5" fontWeight="900" fill="#FFFFFF">
+                        {(tel.memberName || 'M').charAt(0).toUpperCase()}
+                      </text>
+                      {/* Auto-Calculated Distance / Current Station / Time Left Pill */}
+                      <g transform="translate(0, -21)">
+                        <rect
+                          x={-labelW / 2}
+                          y={-9}
+                          width={labelW}
+                          height={17}
+                          rx={8.5}
+                          fill={darkMode ? '#0F172A' : '#1E293B'}
+                          stroke={color}
+                          strokeWidth={1.6}
+                        />
+                        <text y={2.5} textAnchor="middle" fontSize="8.8" fontWeight="800" fill="#FFFFFF">
+                          {tel.mapLabel}
+                        </text>
+                      </g>
+                    </g>
                   </g>
                 );
               })}

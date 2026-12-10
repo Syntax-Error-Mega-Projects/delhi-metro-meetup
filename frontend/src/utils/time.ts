@@ -1,4 +1,47 @@
-import { ProgressivePlan } from '../types';
+import { ProgressivePlan, TimeSchedulingMode } from '../types';
+
+export function parseTimeMinutes(timeStr: string): number | null {
+  if (!timeStr || !/^\d{2}:\d{2}$/.test(timeStr)) return null;
+  const [hh, mm] = timeStr.split(':').map(Number);
+  if (Number.isNaN(hh) || Number.isNaN(mm)) return null;
+  return hh * 60 + mm;
+}
+
+export function formatMinutesAsHHMM(totalMins: number): string {
+  const norm = ((Math.round(totalMins) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(norm / 60);
+  const m = norm % 60;
+  return `${String(h24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function formatTime12h(hhmm: string): string {
+  const mins = parseTimeMinutes(hhmm);
+  if (mins === null) return hhmm;
+  const h24 = Math.floor(mins / 60);
+  const m = mins % 60;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
+}
+
+/**
+ * Resolves effective departure "HH:MM" base clock.
+ * In "arrive" ("Reach by") mode, back-calculates from targetArrivalTime - rounded trip duration.
+ */
+export function computeEffectiveStartTime(
+  timeMode: TimeSchedulingMode,
+  departTime: string,
+  targetArrivalTime: string,
+  totalArrivalClockMin?: number
+): string {
+  if (timeMode === 'arrive' && totalArrivalClockMin !== undefined) {
+    const targetMin = parseTimeMinutes(targetArrivalTime);
+    if (targetMin !== null) {
+      return formatMinutesAsHHMM(targetMin - Math.round(totalArrivalClockMin));
+    }
+  }
+  return departTime;
+}
 
 /**
  * Formats an offset in minutes relative to a "HH:MM" 24-hour start time string.
@@ -26,6 +69,12 @@ export function getDefaultStartTime(): string {
   return `${hh}:${mm}`;
 }
 
+export function getDefaultTargetArrivalTime(offsetMinutes = 90): string {
+  const now = new Date();
+  const total = now.getHours() * 60 + now.getMinutes() + offsetMinutes;
+  return formatMinutesAsHHMM(total);
+}
+
 export function buildShareablePlanText(
   plan: ProgressivePlan,
   startTimeStr: string,
@@ -34,6 +83,7 @@ export function buildShareablePlanText(
   const lines: string[] = [
     `🚇 Delhi Metro Meetup → ${plan.destination_station.name}`,
     `Plan: ${plan.plan_title}`,
+    `Arrive together: ${formatClockOffset(startTimeStr, plan.total_arrival_clock_min)}`,
     '',
     '📍 Join Timeline:',
     ...plan.merge_events.map(
@@ -51,7 +101,7 @@ export function buildShareablePlanText(
     }),
   ];
   if (shareUrl) {
-    lines.push('', `🔗 Open live plan: ${shareUrl}`);
+    lines.push('', 'Open live route plan:', shareUrl);
   }
   return lines.join('\n');
 }

@@ -22,6 +22,7 @@ import {
   CreateRoomRequest,
   LiveMemberStatus,
   MeetupRoomState,
+  TimeSchedulingMode,
 } from '../types';
 import {
   analyzeMeetupLocal,
@@ -549,7 +550,13 @@ export async function fetchLiveRoom(roomCode: string): Promise<MeetupRoomState> 
 
 export async function updateLiveRoomSettings(
   roomCode: string,
-  patch: { destination_station_id?: string; start_time?: string; include_under_construction?: boolean }
+  patch: {
+    destination_station_id?: string;
+    start_time?: string;
+    time_mode?: TimeSchedulingMode;
+    target_arrival_time?: string;
+    include_under_construction?: boolean;
+  }
 ): Promise<MeetupRoomState> {
   if (isSupabaseConfigured()) {
     return runSupabaseCall(() => updateMeetupRoomSupabase(roomCode, patch));
@@ -575,6 +582,11 @@ export async function upsertLiveRoomMember(
     origin_station_id: string;
     reach_buffer_min?: number;
     status?: LiveMemberStatus;
+    latitude?: number | null;
+    longitude?: number | null;
+    nearest_station_id?: string;
+    nearest_station_distance_km?: number | null;
+    location_updated_at?: string | null;
   }
 ): Promise<MeetupRoomState> {
   if (isSupabaseConfigured()) {

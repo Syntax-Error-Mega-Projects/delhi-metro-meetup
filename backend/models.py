@@ -214,6 +214,11 @@ class MeetupRoomMember(BaseModel):
     origin_station_id: str = ""
     reach_buffer_min: int = 0
     status: str = "planning"
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    nearest_station_id: str = ""
+    nearest_station_distance_km: Optional[float] = None
+    location_updated_at: Optional[str] = None
     updated_at: str = ""
 
 
@@ -222,6 +227,8 @@ class MeetupRoomState(BaseModel):
     host_name: str = "Host"
     destination_station_id: str = ""
     start_time: str = ""
+    time_mode: str = "depart"
+    target_arrival_time: str = ""
     include_under_construction: bool = False
     created_at: str = ""
     updated_at: str = ""
@@ -235,13 +242,21 @@ class CreateRoomRequest(BaseModel):
     reach_buffer_min: int = Field(default=0, ge=0, le=120)
     destination_station_id: str = ""
     start_time: str = ""
+    time_mode: str = "depart"
+    target_arrival_time: str = ""
     include_under_construction: bool = False
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    nearest_station_id: str = ""
+    nearest_station_distance_km: Optional[float] = None
     initial_friends: List[FriendInput] = []
 
 
 class UpdateRoomSettingsRequest(BaseModel):
     destination_station_id: Optional[str] = None
     start_time: Optional[str] = None
+    time_mode: Optional[str] = None
+    target_arrival_time: Optional[str] = None
     include_under_construction: Optional[bool] = None
 
 
@@ -251,6 +266,11 @@ class UpsertRoomMemberRequest(BaseModel):
     origin_station_id: str = ""
     reach_buffer_min: int = Field(default=0, ge=0, le=120)
     status: str = "planning"
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    nearest_station_id: str = ""
+    nearest_station_distance_km: Optional[float] = None
+    location_updated_at: Optional[str] = None
 
 
 # =============================================================================

@@ -1,11 +1,51 @@
-import { FriendInput, ProgressivePlan } from '../types';
+import { FriendInput, ProgressivePlan, TimeSchedulingMode } from '../types';
 import { buildShareablePlanText, formatClockOffset } from './time';
+
+export const PUBLIC_APP_URL = 'https://syntax-error-mega-projects.github.io/delhi-metro-meetup/';
 
 export interface DecodedSharedPlan {
   friends: FriendInput[];
   destinationId: string;
   startTime?: string;
+  timeMode?: TimeSchedulingMode;
+  targetArrivalTime?: string;
   includeUnderConstruction?: boolean;
+}
+
+/**
+ * Returns true when running inside the installed PWA or Android/iOS native APK wrapper (Capacitor / WebView),
+ * where in-app Install / APK download prompts must be hidden.
+ */
+export function isRunningInNativeOrStandaloneApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as any;
+  const capNative =
+    win.Capacitor?.isNativePlatform?.() === true ||
+    (typeof win.Capacitor?.getPlatform === 'function' && win.Capacitor.getPlatform() !== 'web');
+  const standaloneDisplay =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+  const androidWebView = /; wv\)/i.test(navigator.userAgent || '');
+  const capacitorProto =
+    window.location.protocol === 'capacitor:' ||
+    (window.location.hostname === 'localhost' && /Android|iPhone|iPad/i.test(navigator.userAgent || ''));
+  return Boolean(capNative || standaloneDisplay || androidWebView || capacitorProto);
+}
+
+function getShareBaseHref(): string {
+  if (typeof window === 'undefined') return PUBLIC_APP_URL;
+  const proto = window.location.protocol;
+  const host = window.location.hostname;
+  if (
+    isRunningInNativeOrStandaloneApp() ||
+    proto === 'capacitor:' ||
+    proto === 'file:' ||
+    host === 'localhost' ||
+    host === '127.0.0.1'
+  ) {
+    return PUBLIC_APP_URL;
+  }
+  return `${window.location.origin}${window.location.pathname}`;
 }
 
 function toBase64Url(str: string): string {
@@ -33,9 +73,11 @@ export function buildPlanShareUrl(
   destinationId: string,
   startTime: string,
   includeUnderConstruction: boolean,
-  roomCode?: string | null
+  roomCode?: string | null,
+  timeMode: TimeSchedulingMode = 'depart',
+  targetArrivalTime = ''
 ): string {
-  const url = new URL(window.location.href);
+  const url = new URL(getShareBaseHref());
   url.search = '';
   if (roomCode) {
     url.searchParams.set('room', roomCode);
@@ -49,6 +91,7 @@ export function buildPlanShareUrl(
     })),
     d: destinationId,
     t: startTime,
+    ...(timeMode === 'arrive' && targetArrivalTime ? { tm: 'arrive', ta: targetArrivalTime } : {}),
     u: includeUnderConstruction ? 1 : 0,
   };
   url.searchParams.set('plan', toBase64Url(JSON.stringify(payload)));
@@ -87,6 +130,8 @@ export function decodeSharedUrlParams(): {
             friends,
             destinationId: parsed.d,
             startTime: typeof parsed.t === 'string' ? parsed.t : undefined,
+            timeMode: parsed.tm === 'arrive' ? 'arrive' : 'depart',
+            targetArrivalTime: typeof parsed.ta === 'string' ? parsed.ta : undefined,
             includeUnderConstruction: Boolean(parsed.u),
           },
           roomCode,
@@ -118,11 +163,11 @@ function toIcsTimestamp(date: Date): string {
   return `${y}${m}${d}T${hh}${mm}${ss}Z`;
 }
 
-export function downloadPlanIcsFile(plan: ProgressivePlan, startTime: string): void {
+export function downloadPlanIcsFile(plan: ProgressivePlan, effectiveStartTime: string): void {
   const now = new Date();
   const startDate = new Date(now);
-  if (/^\d{2}:\d{2}$/.test(startTime)) {
-    const [hh, mm] = startTime.split(':').map(Number);
+  if (/^\d{2}:\d{2}$/.test(effectiveStartTime)) {
+    const [hh, mm] = effectiveStartTime.split(':').map(Number);
     startDate.setHours(hh, mm, 0, 0);
     if (startDate.getTime() < now.getTime() - 15 * 60 * 1000) {
       startDate.setDate(startDate.getDate() + 1);
@@ -131,7 +176,7 @@ export function downloadPlanIcsFile(plan: ProgressivePlan, startTime: string): v
 
   const endDate = new Date(startDate.getTime() + Math.max(15, Math.round(plan.total_arrival_clock_min)) * 60 * 1000);
   const summary = `Metro Meetup -> ${plan.destination_station.name}`;
-  const desc = buildShareablePlanText(plan, startTime).replace(/\n/g, '\\n');
+  const desc = buildShareablePlanText(plan, effectiveStartTime).replace(/\n/g, '\\n');
 
   const ics = [
     'BEGIN:VCALENDAR',
@@ -168,13 +213,13 @@ export function downloadPlanIcsFile(plan: ProgressivePlan, startTime: string): v
 
 export async function scheduleDepartureReminder(
   plan: ProgressivePlan,
-  startTime: string
+  effectiveStartTime: string
 ): Promise<{ ok: boolean; message: string }> {
   const firstPerson = [...plan.person_itineraries].sort(
     (a, b) => a.recommended_leave_at_min - b.recommended_leave_at_min
   )[0];
   const leaveLabel = firstPerson
-    ? `${firstPerson.friend_name} leaves ${formatClockOffset(startTime, firstPerson.recommended_leave_at_min)}`
+    ? `${firstPerson.friend_name} leaves ${formatClockOffset(effectiveStartTime, firstPerson.recommended_leave_at_min)}`
     : 'Meetup starts soon';
 
   if (typeof window === 'undefined' || !('Notification' in window)) {

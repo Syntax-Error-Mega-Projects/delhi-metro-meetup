@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { FriendInput, Station } from '../types';
+import { FriendInput, Station, TimeSchedulingMode } from '../types';
 import { StationSelect } from './StationSelect';
 import { DestinationSuggestPanel } from './DestinationSuggestPanel';
-import { Compass, Crosshair, MapPin } from 'lucide-react';
+import { Clock, Compass, Crosshair, MapPin } from 'lucide-react';
 
 interface DestinationSelectProps {
   stations: Station[];
@@ -13,6 +13,10 @@ interface DestinationSelectProps {
   onFocusStation: (stationId: string) => void;
   friends?: FriendInput[];
   includeUnderConstruction?: boolean;
+  timeMode?: TimeSchedulingMode;
+  departTime?: string;
+  targetArrivalTime?: string;
+  onChangeSchedule?: (mode: TimeSchedulingMode, value: string) => void;
   inlinePicker?: boolean;
   error?: string;
 }
@@ -36,6 +40,10 @@ export const DestinationSelect: React.FC<DestinationSelectProps> = ({
   onFocusStation,
   friends = [],
   includeUnderConstruction = false,
+  timeMode = 'depart',
+  departTime = '',
+  targetArrivalTime = '',
+  onChangeSchedule,
   inlinePicker = false,
   error,
 }) => {
@@ -134,6 +142,55 @@ export const DestinationSelect: React.FC<DestinationSelectProps> = ({
         listMaxHeightClass="max-h-[45dvh]"
         error={error}
       />
+
+      {onChangeSchedule && (
+        <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5 text-indigo-500" />
+              Meetup Timing
+            </span>
+            <div className="inline-flex rounded-lg bg-slate-200/80 dark:bg-slate-800 p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => onChangeSchedule('depart', departTime)}
+                className={`px-2 py-1 rounded-md transition-colors ${
+                  timeMode === 'depart'
+                    ? 'bg-white dark:bg-slate-700 text-indigo-700 dark:text-indigo-300 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Leave at
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeSchedule('arrive', targetArrivalTime)}
+                className={`px-2 py-1 rounded-md transition-colors ${
+                  timeMode === 'arrive'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Reach by
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="time"
+              value={timeMode === 'arrive' ? targetArrivalTime : departTime}
+              onChange={(e) => onChangeSchedule(timeMode, e.target.value)}
+              className="px-2.5 py-1.5 text-xs font-extrabold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+            />
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
+              {timeMode === 'arrive'
+                ? 'Target reach time at Destination — leave times adjust automatically.'
+                : 'Reference departure time from earliest member.'}
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

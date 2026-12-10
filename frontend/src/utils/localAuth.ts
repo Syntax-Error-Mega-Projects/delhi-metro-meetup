@@ -7,6 +7,7 @@ import {
   MeetupRoomState,
   RegisterRequest,
   SavedMemberItem,
+  TimeSchedulingMode,
   SearchHistoryCreate,
   SearchHistoryCreateResponse,
   SearchHistoryFriend,
@@ -451,6 +452,7 @@ export function createMeetupRoomLocal(req: CreateRoomRequest): MeetupRoomState {
   while (map[code]) code = genLocalRoomCode();
   const nowIso = new Date().toISOString();
   const cleanHost = (req.host_name || 'Host').trim() || 'Host';
+  const locIso = req.latitude != null && req.longitude != null ? nowIso : null;
   const members =
     req.initial_friends && req.initial_friends.length > 0
       ? req.initial_friends.map((f, idx) => ({
@@ -461,6 +463,15 @@ export function createMeetupRoomLocal(req: CreateRoomRequest): MeetupRoomState {
           origin_station_id: (f.origin_station_id || '').trim(),
           reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(f.reach_buffer_min || 0)))),
           status: 'planning' as LiveMemberStatus,
+          ...(idx === 0 && locIso
+            ? {
+                latitude: req.latitude,
+                longitude: req.longitude,
+                nearest_station_id: req.nearest_station_id || '',
+                nearest_station_distance_km: req.nearest_station_distance_km ?? null,
+                location_updated_at: locIso,
+              }
+            : {}),
           updated_at: nowIso,
         }))
       : [
@@ -472,6 +483,15 @@ export function createMeetupRoomLocal(req: CreateRoomRequest): MeetupRoomState {
             origin_station_id: (req.origin_station_id || '').trim(),
             reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(req.reach_buffer_min || 0)))),
             status: 'planning' as LiveMemberStatus,
+            ...(locIso
+              ? {
+                  latitude: req.latitude,
+                  longitude: req.longitude,
+                  nearest_station_id: req.nearest_station_id || '',
+                  nearest_station_distance_km: req.nearest_station_distance_km ?? null,
+                  location_updated_at: locIso,
+                }
+              : {}),
             updated_at: nowIso,
           },
         ];
@@ -481,6 +501,8 @@ export function createMeetupRoomLocal(req: CreateRoomRequest): MeetupRoomState {
     host_name: cleanHost,
     destination_station_id: (req.destination_station_id || '').trim(),
     start_time: (req.start_time || '').trim(),
+    time_mode: req.time_mode === 'arrive' ? 'arrive' : 'depart',
+    target_arrival_time: (req.target_arrival_time || '').trim(),
     include_under_construction: Boolean(req.include_under_construction),
     created_at: nowIso,
     updated_at: nowIso,
@@ -494,7 +516,13 @@ export function createMeetupRoomLocal(req: CreateRoomRequest): MeetupRoomState {
 
 export function updateMeetupRoomLocal(
   roomCode: string,
-  patch: { destination_station_id?: string; start_time?: string; include_under_construction?: boolean }
+  patch: {
+    destination_station_id?: string;
+    start_time?: string;
+    time_mode?: TimeSchedulingMode;
+    target_arrival_time?: string;
+    include_under_construction?: boolean;
+  }
 ): MeetupRoomState {
   const code = roomCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   const map = readJson<Record<string, MeetupRoomState>>(ROOMS_KEY, {});
@@ -504,6 +532,8 @@ export function updateMeetupRoomLocal(
     ...room,
     destination_station_id: patch.destination_station_id !== undefined ? patch.destination_station_id.trim() : room.destination_station_id,
     start_time: patch.start_time !== undefined ? patch.start_time.trim() : room.start_time,
+    time_mode: patch.time_mode !== undefined ? patch.time_mode : room.time_mode,
+    target_arrival_time: patch.target_arrival_time !== undefined ? patch.target_arrival_time.trim() : room.target_arrival_time,
     include_under_construction: patch.include_under_construction !== undefined ? Boolean(patch.include_under_construction) : room.include_under_construction,
     updated_at: new Date().toISOString(),
   };
@@ -520,6 +550,11 @@ export function upsertMeetupRoomMemberLocal(
     origin_station_id: string;
     reach_buffer_min?: number;
     status?: LiveMemberStatus;
+    latitude?: number | null;
+    longitude?: number | null;
+    nearest_station_id?: string;
+    nearest_station_distance_km?: number | null;
+    location_updated_at?: string | null;
   }
 ): MeetupRoomState {
   const code = roomCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
@@ -527,6 +562,7 @@ export function upsertMeetupRoomMemberLocal(
   const room = map[code];
   if (!room) throw new LocalAuthError('Live room not found.', 404);
   const nowIso = new Date().toISOString();
+  const locIso = member.location_updated_at || (member.latitude != null ? nowIso : undefined);
   const idx = room.members.findIndex((m) => m.client_id === member.client_id);
   const nextList = [...room.members];
   if (idx !== -1) {
@@ -536,6 +572,14 @@ export function upsertMeetupRoomMemberLocal(
       origin_station_id: (member.origin_station_id || '').trim(),
       reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(member.reach_buffer_min || 0)))),
       status: member.status || nextList[idx].status,
+      latitude: member.latitude !== undefined && member.latitude !== null ? member.latitude : nextList[idx].latitude,
+      longitude: member.longitude !== undefined && member.longitude !== null ? member.longitude : nextList[idx].longitude,
+      nearest_station_id: member.nearest_station_id || nextList[idx].nearest_station_id,
+      nearest_station_distance_km:
+        member.nearest_station_distance_km !== undefined && member.nearest_station_distance_km !== null
+          ? member.nearest_station_distance_km
+          : nextList[idx].nearest_station_distance_km,
+      location_updated_at: locIso || nextList[idx].location_updated_at,
       updated_at: nowIso,
     };
   } else {
@@ -547,6 +591,11 @@ export function upsertMeetupRoomMemberLocal(
       origin_station_id: (member.origin_station_id || '').trim(),
       reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(member.reach_buffer_min || 0)))),
       status: member.status || 'planning',
+      latitude: member.latitude ?? null,
+      longitude: member.longitude ?? null,
+      nearest_station_id: member.nearest_station_id || '',
+      nearest_station_distance_km: member.nearest_station_distance_km ?? null,
+      location_updated_at: locIso || null,
       updated_at: nowIso,
     });
   }

@@ -10,6 +10,7 @@ import {
   SavedMemberItem,
   AuthResponse,
   MeetupRoomState,
+  TimeSchedulingMode,
 } from './types';
 import * as api from './services/api';
 import { FriendInputList, MemberDraft } from './components/FriendInputList';
@@ -21,8 +22,17 @@ import { MetroMap } from './components/MetroMap';
 import { AuthModal } from './components/AuthModal';
 import { ProfileModal } from './components/ProfileModal';
 import { getFriendColor } from './constants/lines';
-import { getDefaultStartTime } from './utils/time';
-import { decodeSharedUrlParams } from './utils/sharePlan';
+import {
+  computeEffectiveStartTime,
+  getDefaultStartTime,
+  getDefaultTargetArrivalTime,
+} from './utils/time';
+import { decodeSharedUrlParams, isRunningInNativeOrStandaloneApp } from './utils/sharePlan';
+import { findNearestStation, haversineDistanceKm } from './utils/nearestStation';
+import {
+  computeMemberLiveTelemetry,
+  estimateApproachMinutes,
+} from './utils/liveLocationEngine';
 import {
   AlertCircle,
   ArrowLeft,
@@ -70,15 +80,11 @@ function App() {
     }
   });
 
-  // PWA Install Prompt State
+  // PWA / Native APK Install Prompt State (hidden inside downloaded APK & standalone PWAs)
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isStandalone, setIsStandalone] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return (
-      window.matchMedia?.('(display-mode: standalone)').matches ||
-      (window.navigator as Navigator & { standalone?: boolean }).standalone === true
-    );
-  });
+  const [isStandalone, setIsStandalone] = useState<boolean>(() =>
+    isRunningInNativeOrStandaloneApp()
+  );
   const [isIOS] = useState<boolean>(() => {
     if (typeof navigator === 'undefined') return false;
     return /iPad|iPhone|iPod/.test(navigator.userAgent);
@@ -86,8 +92,16 @@ function App() {
   const [showIOSInstallModal, setShowIOSInstallModal] = useState<boolean>(false);
 
   useEffect(() => {
+    if (isRunningInNativeOrStandaloneApp()) {
+      setIsStandalone(true);
+    }
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
+      if (isRunningInNativeOrStandaloneApp()) {
+        setIsStandalone(true);
+        setInstallPrompt(null);
+        return;
+      }
       setInstallPrompt(e as BeforeInstallPromptEvent);
     };
     const handleAppInstalled = () => {
@@ -103,6 +117,7 @@ function App() {
   }, []);
 
   const handleInstallClick = async () => {
+    if (isStandalone || isRunningInNativeOrStandaloneApp()) return;
     if (installPrompt) {
       await installPrompt.prompt();
       const choice = await installPrompt.userChoice;
@@ -118,6 +133,10 @@ function App() {
   const [friends, setFriends] = useState<FriendInput[]>([]);
   const [destinationId, setDestinationId] = useState<string>('');
   const [startTime, setStartTime] = useState<string>(() => getDefaultStartTime());
+  const [timeMode, setTimeMode] = useState<TimeSchedulingMode>('depart');
+  const [targetArrivalTime, setTargetArrivalTime] = useState<string>(() =>
+    getDefaultTargetArrivalTime(90)
+  );
   const [includeUnderConstruction, setIncludeUnderConstruction] = useState<boolean>(false);
 
   // Responsive Shell State (Bottom menu closed by default on mobile to show full map)
@@ -155,9 +174,19 @@ function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
 
-  // Live Collaborative Room State
+  // Live Collaborative Room & Automatic GPS Stream State
   const [activeRoom, setActiveRoom] = useState<MeetupRoomState | null>(null);
   const [liveRoomModalOpen, setLiveRoomModalOpen] = useState(false);
+  const [gpsTrackingEnabled, setGpsTrackingEnabled] = useState<boolean>(true);
+  const stationsRef = useRef<Station[]>([]);
+  stationsRef.current = stations;
+  const activeRoomRef = useRef<MeetupRoomState | null>(null);
+  activeRoomRef.current = activeRoom;
+  const activePlanRef = useRef<ProgressivePlan | null>(null);
+  const destinationIdRef = useRef<string>(destinationId);
+  destinationIdRef.current = destinationId;
+  const lastGpsSentRef = useRef<{ lat: number; lng: number; at: number } | null>(null);
+  const lastRoomPlanKeyRef = useRef<string>('');
 
   const requestSeqRef = useRef(0);
   const currentUserRef = useRef<UserProfile | null>(null);
@@ -198,6 +227,11 @@ function App() {
       skipHistorySave = false
     ) => {
       const seq = ++requestSeqRef.current;
+      lastRoomPlanKeyRef.current = JSON.stringify({
+        f: targetFriends,
+        d: targetDestId,
+        uc: includeUC,
+      });
       setErrorMessage(null);
       setFocusedFriendIndex(null);
       setIsPlanningProgressive(true);
@@ -306,13 +340,22 @@ function App() {
           origin_station_id: m.origin_station_id,
           reach_buffer_min: m.reach_buffer_min || 0,
         }));
-      setFriends(nextFriends);
       const nextDest = room.destination_station_id || '';
+      const nextUC = Boolean(room.include_under_construction);
+      const nextMode: TimeSchedulingMode = room.time_mode === 'arrive' ? 'arrive' : 'depart';
+      const routeKey = JSON.stringify({ f: nextFriends, d: nextDest, uc: nextUC });
+
+      setFriends(nextFriends);
       if (nextDest) setDestinationId(nextDest);
       if (room.start_time) setStartTime(room.start_time);
-      const nextUC = Boolean(room.include_under_construction);
+      setTimeMode(nextMode);
+      if (room.target_arrival_time) setTargetArrivalTime(room.target_arrival_time);
       if (nextUC) setIncludeUnderConstruction(true);
-      syncRoutesIfReady(nextFriends, nextDest, nextUC, shouldFit);
+
+      if (shouldFit || routeKey !== lastRoomPlanKeyRef.current) {
+        lastRoomPlanKeyRef.current = routeKey;
+        syncRoutesIfReady(nextFriends, nextDest, nextUC, shouldFit);
+      }
     },
     [syncRoutesIfReady]
   );
@@ -325,6 +368,106 @@ function App() {
     });
     return unsubscribe;
   }, [activeRoom?.room_code]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Automatically watch user GPS when inside a Live Room & auto-calculate distance / current station / time left
+  useEffect(() => {
+    if (
+      !activeRoom?.room_code ||
+      !gpsTrackingEnabled ||
+      stations.length === 0 ||
+      typeof navigator === 'undefined' ||
+      !('geolocation' in navigator)
+    ) {
+      return;
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const room = activeRoomRef.current;
+        if (!room) return;
+        const clientId = api.getLiveRoomClientId();
+        const myMember = room.members.find((m) => m.client_id === clientId);
+        if (!myMember) return;
+
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const now = Date.now();
+        const prev = lastGpsSentRef.current;
+        const movedKm = prev ? haversineDistanceKm(prev.lat, prev.lng, lat, lng) : Infinity;
+        if (prev && movedKm < 0.04 && now - prev.at < 8000) {
+          return;
+        }
+        lastGpsSentRef.current = { lat, lng, at: now };
+
+        const nearest = findNearestStation(stationsRef.current, lat, lng);
+        if (!nearest) return;
+
+        const destId = destinationIdRef.current || room.destination_station_id;
+        const destStation = destId ? stationsRef.current.find((s) => s.id === destId) : null;
+        const distToDestKm =
+          destStation && destStation.latitude != null && destStation.longitude != null
+            ? haversineDistanceKm(lat, lng, destStation.latitude, destStation.longitude)
+            : Infinity;
+
+        let nextStatus = myMember.status;
+        const nextOriginId = myMember.origin_station_id || nearest.station.id;
+        let nextReachBuf = myMember.reach_buffer_min;
+
+        if (destStation && distToDestKm <= 0.32) {
+          nextStatus = 'arrived';
+          nextReachBuf = 0;
+        } else {
+          const plan = activePlanRef.current;
+          const itin = plan?.person_itineraries.find(
+            (p) => p.friend_name.trim().toLowerCase() === myMember.member_name.trim().toLowerCase()
+          );
+          const onCorridor = Boolean(
+            itin && itin.full_path_stations.some((st) => st.id === nearest.station.id)
+          );
+          if (nearest.distanceKm <= 0.45 && (onCorridor || myMember.status === 'boarded')) {
+            nextStatus = 'boarded';
+            nextReachBuf = 0;
+          } else if (nearest.distanceKm <= 35) {
+            const originSt = stationsRef.current.find((s) => s.id === nextOriginId);
+            const distToOriginKm =
+              originSt && originSt.latitude != null && originSt.longitude != null
+                ? haversineDistanceKm(lat, lng, originSt.latitude, originSt.longitude)
+                : nearest.distanceKm;
+            nextReachBuf = estimateApproachMinutes(distToOriginKm);
+            nextStatus = 'heading';
+          }
+        }
+
+        void api
+          .upsertLiveRoomMember(room.room_code, {
+            client_id: clientId,
+            member_name: myMember.member_name,
+            origin_station_id: nextOriginId,
+            reach_buffer_min: nextReachBuf,
+            status: nextStatus,
+            latitude: lat,
+            longitude: lng,
+            nearest_station_id: nearest.station.id,
+            nearest_station_distance_km: Number(nearest.distanceKm.toFixed(2)),
+            location_updated_at: new Date().toISOString(),
+          })
+          .then((updatedRoom) => {
+            setActiveRoom(updatedRoom);
+          })
+          .catch(() => {
+            // Transient background GPS update retry on next watchPosition tick
+          });
+      },
+      () => {
+        // Ignore watch errors silently; user can toggle GPS or keep planned station
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 12000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [activeRoom?.room_code, gpsTrackingEnabled, stations.length]);
 
   useEffect(() => {
     async function init() {
@@ -353,6 +496,12 @@ function App() {
           setFriends(sharedPlan.friends);
           setDestinationId(sharedPlan.destinationId);
           if (sharedPlan.startTime) setStartTime(sharedPlan.startTime);
+          if (sharedPlan.timeMode === 'arrive') {
+            setTimeMode('arrive');
+          }
+          if (sharedPlan.targetArrivalTime) {
+            setTargetArrivalTime(sharedPlan.targetArrivalTime);
+          }
           if (nextUC) setIncludeUnderConstruction(true);
           runPlanner(sharedPlan.friends, sharedPlan.destinationId, nextUC, true, true);
           setMapNotice({ message: 'Loaded shared meetup plan!' });
@@ -600,6 +749,54 @@ function App() {
     progressivePlans.length > 0
       ? progressivePlans[Math.min(selectedPlanIndex, progressivePlans.length - 1)]
       : null;
+  activePlanRef.current = activeProgressivePlan;
+
+  const effectiveStartTime = useMemo(
+    () =>
+      computeEffectiveStartTime(
+        timeMode,
+        startTime,
+        targetArrivalTime,
+        activeProgressivePlan?.total_arrival_clock_min
+      ),
+    [timeMode, startTime, targetArrivalTime, activeProgressivePlan?.total_arrival_clock_min]
+  );
+
+  const liveTelemetries = useMemo(() => {
+    if (!activeRoom || stations.length === 0) return [];
+    const destId = destinationId || activeRoom.destination_station_id || '';
+    return activeRoom.members.map((member) =>
+      computeMemberLiveTelemetry(
+        member,
+        destId,
+        activeProgressivePlan,
+        stations,
+        edges,
+        includeUnderConstruction
+      )
+    );
+  }, [activeRoom, destinationId, activeProgressivePlan, stations, edges, includeUnderConstruction]);
+
+  const handleScheduleChange = (nextMode: TimeSchedulingMode, nextValue: string) => {
+    setTimeMode(nextMode);
+    if (nextMode === 'depart') {
+      setStartTime(nextValue);
+      if (activeRoom) {
+        void api.updateLiveRoomSettings(activeRoom.room_code, {
+          time_mode: nextMode,
+          start_time: nextValue,
+        });
+      }
+    } else {
+      setTargetArrivalTime(nextValue);
+      if (activeRoom) {
+        void api.updateLiveRoomSettings(activeRoom.room_code, {
+          time_mode: nextMode,
+          target_arrival_time: nextValue,
+        });
+      }
+    }
+  };
 
   const validMemberCount = friends.filter((f) => Boolean(f.origin_station_id)).length;
   const isReadyForRoutes = validMemberCount >= 2 && Boolean(destinationId);
@@ -734,25 +931,38 @@ function App() {
             {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
 
-          {/* Real Clock Departure Picker */}
-          <label
-            className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg px-1.5 sm:px-2 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
-            title="Reference departure time"
-          >
-            <Clock className="w-3 h-3 text-indigo-600 dark:text-indigo-400 shrink-0" />
+          {/* Real Clock Departure / Target Reach Time Picker */}
+          <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-0.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                handleScheduleChange(
+                  timeMode === 'depart' ? 'arrive' : 'depart',
+                  timeMode === 'depart' ? targetArrivalTime : startTime
+                )
+              }
+              className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold flex items-center gap-0.5 transition-colors ${
+                timeMode === 'arrive'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-indigo-700 dark:text-indigo-300 hover:bg-white/70 dark:hover:bg-slate-700'
+              }`}
+              title={
+                timeMode === 'arrive'
+                  ? 'Reach-by target active (tap to switch to Leave time)'
+                  : 'Leave time active (tap to switch to Reach-by time)'
+              }
+            >
+              <Clock className="w-2.5 h-2.5 shrink-0" />
+              <span>{timeMode === 'arrive' ? 'Reach' : 'Leave'}</span>
+            </button>
             <input
               type="time"
-              value={startTime}
-              onChange={(e) => {
-                const nextTime = e.target.value;
-                setStartTime(nextTime);
-                if (activeRoom) {
-                  void api.updateLiveRoomSettings(activeRoom.room_code, { start_time: nextTime });
-                }
-              }}
-              className="bg-transparent text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none w-[62px] sm:w-[74px]"
+              value={timeMode === 'arrive' ? targetArrivalTime : startTime}
+              onChange={(e) => handleScheduleChange(timeMode, e.target.value)}
+              className="bg-transparent text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none w-[58px] sm:w-[70px] pr-1"
+              aria-label={timeMode === 'arrive' ? 'Target reach time at destination' : 'Departure time'}
             />
-          </label>
+          </div>
 
           {/* Live Room Button */}
           <button
@@ -916,6 +1126,10 @@ function App() {
                   onFocusStation={triggerFocusStation}
                   friends={friends}
                   includeUnderConstruction={includeUnderConstruction}
+                  timeMode={timeMode}
+                  departTime={startTime}
+                  targetArrivalTime={targetArrivalTime}
+                  onChangeSchedule={handleScheduleChange}
                 />
               </div>
             )}
@@ -983,7 +1197,9 @@ function App() {
                 includeUnderConstruction={includeUnderConstruction}
                 activeRoomCode={activeRoom?.room_code || null}
                 onOpenLiveRoom={() => setLiveRoomModalOpen(true)}
-                startTime={startTime}
+                startTime={effectiveStartTime}
+                timeMode={timeMode}
+                targetArrivalTime={targetArrivalTime}
                 isLoading={isPlanningProgressive}
               />
             )}
@@ -1050,6 +1266,42 @@ function App() {
             </div>
           )}
 
+          {/* Floating Live GPS Member Telemetry Ticker above Map */}
+          {activeRoom && liveTelemetries.length > 0 && !mobilePanelOpen && !liveRoomModalOpen && (
+            <div className="absolute bottom-2.5 right-2.5 z-20 max-w-[calc(100%-5rem)] flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-white/95 dark:bg-slate-900/95 backdrop-blur border border-emerald-200 dark:border-emerald-800 rounded-xl px-2 py-1.5 shadow-lg">
+              <button
+                type="button"
+                onClick={() => setLiveRoomModalOpen(true)}
+                className="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold flex items-center gap-1 shrink-0"
+                title="Open Live Room tracker"
+              >
+                <Radio className="w-3 h-3 animate-pulse" />
+                <span>{activeRoom.room_code}</span>
+              </button>
+              {liveTelemetries.map((t, idx) => (
+                <button
+                  key={t.clientId}
+                  type="button"
+                  onClick={() => {
+                    if (t.nearestStation) {
+                      triggerFocusStation(t.nearestStation.id);
+                    } else {
+                      setLiveRoomModalOpen(true);
+                    }
+                  }}
+                  className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-[10.5px] font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0 flex items-center gap-1"
+                  title={t.headline}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: getFriendColor(idx) }}
+                  />
+                  <span>{t.mapLabel}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <MetroMap
             stations={stations}
             edges={edges}
@@ -1062,6 +1314,7 @@ function App() {
             darkMode={darkMode}
             focusTarget={focusTarget}
             fitTrigger={fitTrigger}
+            liveTelemetries={liveTelemetries}
             onChangeClickMode={setClickMode}
             onAddMemberAtStation={handleAddMemberAtStation}
             onAssignFriendOrigin={handleAssignFriendOrigin}
@@ -1190,6 +1443,10 @@ function App() {
                   onFocusStation={triggerFocusStation}
                   friends={friends}
                   includeUnderConstruction={includeUnderConstruction}
+                  timeMode={timeMode}
+                  departTime={startTime}
+                  targetArrivalTime={targetArrivalTime}
+                  onChangeSchedule={handleScheduleChange}
                   inlinePicker
                 />
               )}
@@ -1268,7 +1525,9 @@ function App() {
                       setMobilePanelOpen(false);
                       setLiveRoomModalOpen(true);
                     }}
-                    startTime={startTime}
+                    startTime={effectiveStartTime}
+                    timeMode={timeMode}
+                    targetArrivalTime={targetArrivalTime}
                     isLoading={isPlanningProgressive}
                   />
                 )
@@ -1385,9 +1644,19 @@ function App() {
           <LiveRoomModal
             stations={stations}
             room={activeRoom}
+            liveTelemetries={liveTelemetries}
+            gpsTrackingEnabled={gpsTrackingEnabled}
+            onToggleGpsTracking={(enabled) => {
+              setGpsTrackingEnabled(enabled);
+              if (enabled) {
+                lastGpsSentRef.current = null;
+              }
+            }}
             currentFriends={friends}
             destinationId={destinationId}
-            startTime={startTime}
+            startTime={effectiveStartTime}
+            timeMode={timeMode}
+            targetArrivalTime={targetArrivalTime}
             includeUnderConstruction={includeUnderConstruction}
             currentUser={currentUser}
             onRoomConnected={(updated) => {
@@ -1401,7 +1670,14 @@ function App() {
                 setMobilePanelOpen(true);
               }
             }}
+            onViewLiveMap={() => {
+              setLiveRoomModalOpen(false);
+              setMobilePanelOpen(false);
+              setFitTrigger((n) => n + 1);
+            }}
             onLeaveRoom={() => {
+              lastGpsSentRef.current = null;
+              lastRoomPlanKeyRef.current = '';
               setActiveRoom(null);
               setLiveRoomModalOpen(false);
               setMapNotice({ message: 'Disconnected from Live Room' });

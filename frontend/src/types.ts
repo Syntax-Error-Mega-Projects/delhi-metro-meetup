@@ -270,6 +270,8 @@ export interface SuggestedDestinationOption {
 
 export type LiveMemberStatus = 'planning' | 'heading' | 'boarded' | 'waiting' | 'arrived';
 
+export type TimeSchedulingMode = 'depart' | 'arrive';
+
 export interface MeetupRoomMember {
   id?: number;
   room_code: string;
@@ -278,6 +280,11 @@ export interface MeetupRoomMember {
   origin_station_id: string;
   reach_buffer_min: number;
   status: LiveMemberStatus;
+  latitude?: number | null;
+  longitude?: number | null;
+  nearest_station_id?: string;
+  nearest_station_distance_km?: number | null;
+  location_updated_at?: string | null;
   updated_at: string;
 }
 
@@ -286,6 +293,8 @@ export interface MeetupRoomState {
   host_name: string;
   destination_station_id: string;
   start_time: string;
+  time_mode?: TimeSchedulingMode;
+  target_arrival_time?: string;
   include_under_construction: boolean;
   created_at: string;
   updated_at: string;
@@ -299,7 +308,13 @@ export interface CreateRoomRequest {
   reach_buffer_min?: number;
   destination_station_id?: string;
   start_time?: string;
+  time_mode?: TimeSchedulingMode;
+  target_arrival_time?: string;
   include_under_construction?: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  nearest_station_id?: string;
+  nearest_station_distance_km?: number | null;
   initial_friends?: FriendInput[];
 }
 

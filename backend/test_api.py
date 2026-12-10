@@ -400,7 +400,7 @@ def test_reach_buffer_suggest_destinations_and_live_rooms(tmp_path, monkeypatch)
     assert len(options) >= 1
     assert all("cafes" in opt["vibes"] or opt["is_interchange"] for opt in options)
 
-    # 3. Live Meetup Room lifecycle (create -> get -> patch -> member join/status -> remove)
+    # 3. Live Meetup Room lifecycle (create -> get -> patch -> member join/GPS status -> remove)
     room_res = client.post(
         "/api/rooms",
         json={
@@ -410,13 +410,23 @@ def test_reach_buffer_suggest_destinations_and_live_rooms(tmp_path, monkeypatch)
             "reach_buffer_min": 10,
             "destination_station_id": "RAJIV_CHOWK",
             "start_time": "18:30",
+            "time_mode": "arrive",
+            "target_arrival_time": "19:30",
+            "latitude": 28.6219,
+            "longitude": 77.0558,
+            "nearest_station_id": "UTTAM_NAGAR_WEST",
+            "nearest_station_distance_km": 2.0,
         },
     )
     assert room_res.status_code == 201
     room = room_res.json()
     code = room["room_code"]
     assert len(code) == 6
+    assert room["time_mode"] == "arrive"
+    assert room["target_arrival_time"] == "19:30"
     assert len(room["members"]) == 1
+    assert room["members"][0]["nearest_station_id"] == "UTTAM_NAGAR_WEST"
+    assert room["members"][0]["nearest_station_distance_km"] == 2.0
 
     join_res = client.post(
         f"/api/rooms/{code}/member",
@@ -426,17 +436,35 @@ def test_reach_buffer_suggest_destinations_and_live_rooms(tmp_path, monkeypatch)
             "origin_station_id": "HAUZ_KHAS",
             "reach_buffer_min": 5,
             "status": "heading",
+            "latitude": 28.5434,
+            "longitude": 77.2067,
+            "nearest_station_id": "HAUZ_KHAS",
+            "nearest_station_distance_km": 0.4,
         },
     )
     assert join_res.status_code == 200
     assert len(join_res.json()["members"]) == 2
+    sneha_row = next(m for m in join_res.json()["members"] if m["client_id"] == "client_2")
+    assert sneha_row["latitude"] == 28.5434
+    assert sneha_row["nearest_station_distance_km"] == 0.4
+
+    fetched_room = client.get(f"/api/rooms/{code}")
+    assert fetched_room.status_code == 200
+    assert fetched_room.json()["time_mode"] == "arrive"
+    assert fetched_room.json()["target_arrival_time"] == "19:30"
 
     upd_room = client.patch(
         f"/api/rooms/{code}",
-        json={"destination_station_id": "MANDI_HOUSE"},
+        json={
+            "destination_station_id": "MANDI_HOUSE",
+            "time_mode": "depart",
+            "target_arrival_time": "20:00",
+        },
     )
     assert upd_room.status_code == 200
     assert upd_room.json()["destination_station_id"] == "MANDI_HOUSE"
+    assert upd_room.json()["time_mode"] == "depart"
+    assert upd_room.json()["target_arrival_time"] == "20:00"
 
     del_mem = client.delete(f"/api/rooms/{code}/member/client_2")
     assert del_mem.status_code == 200

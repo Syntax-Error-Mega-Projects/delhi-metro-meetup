@@ -543,7 +543,13 @@ def create_live_room(req: CreateRoomRequest):
         reach_buffer_min=req.reach_buffer_min,
         destination_station_id=req.destination_station_id,
         start_time=req.start_time,
+        time_mode=req.time_mode,
+        target_arrival_time=req.target_arrival_time,
         include_under_construction=req.include_under_construction,
+        latitude=req.latitude,
+        longitude=req.longitude,
+        nearest_station_id=req.nearest_station_id,
+        nearest_station_distance_km=req.nearest_station_distance_km,
         initial_friends=req.initial_friends or None,
     )
 
@@ -564,6 +570,8 @@ def patch_live_room(room_code: str, req: UpdateRoomSettingsRequest):
         room_code=room_code,
         destination_station_id=req.destination_station_id,
         start_time=req.start_time,
+        time_mode=req.time_mode,
+        target_arrival_time=req.target_arrival_time,
         include_under_construction=req.include_under_construction,
     )
     if not room:
@@ -573,7 +581,7 @@ def patch_live_room(room_code: str, req: UpdateRoomSettingsRequest):
 
 @app.post("/api/rooms/{room_code}/member", response_model=MeetupRoomState)
 def upsert_live_room_member(room_code: str, req: UpsertRoomMemberRequest):
-    """Joins or updates a member's starting station, reach buffer, and status in a live room."""
+    """Joins or updates a member's starting station, live GPS coordinates, reach buffer, and status."""
     room = database.upsert_meetup_room_member(
         room_code=room_code,
         client_id=req.client_id,
@@ -581,6 +589,11 @@ def upsert_live_room_member(room_code: str, req: UpsertRoomMemberRequest):
         origin_station_id=req.origin_station_id,
         reach_buffer_min=req.reach_buffer_min,
         status_val=req.status,
+        latitude=req.latitude,
+        longitude=req.longitude,
+        nearest_station_id=req.nearest_station_id,
+        nearest_station_distance_km=req.nearest_station_distance_km,
+        location_updated_at=req.location_updated_at,
     )
     if not room:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Live room not found.")

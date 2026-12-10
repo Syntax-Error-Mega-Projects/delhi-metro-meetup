@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { FriendInput, ProgressivePlan, Station, TrackSegment } from '../types';
+import { FriendInput, ProgressivePlan, Station, TimeSchedulingMode, TrackSegment } from '../types';
 import { LineBadge } from './LineBadge';
 import { getFriendColor } from '../constants/lines';
-import { buildShareablePlanText, formatClockOffset } from '../utils/time';
+import { buildShareablePlanText, formatClockOffset, formatTime12h } from '../utils/time';
 import {
   estimateItineraryFare,
   getCoachMeetingTip,
@@ -53,6 +53,8 @@ interface ProgressivePlanPanelProps {
   activeRoomCode?: string | null;
   onOpenLiveRoom?: () => void;
   startTime: string;
+  timeMode?: TimeSchedulingMode;
+  targetArrivalTime?: string;
   isLoading?: boolean;
 }
 
@@ -209,6 +211,8 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
   activeRoomCode = null,
   onOpenLiveRoom,
   startTime,
+  timeMode = 'depart',
+  targetArrivalTime = '',
   isLoading,
 }) => {
   const [expandedFriend, setExpandedFriend] = useState<number | null>(null);
@@ -239,9 +243,11 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
       activePlan.destination_station.id,
       startTime,
       includeUnderConstruction,
-      activeRoomCode
+      activeRoomCode,
+      timeMode,
+      targetArrivalTime
     );
-  }, [activePlan, friends, startTime, includeUnderConstruction, activeRoomCode]);
+  }, [activePlan, friends, startTime, includeUnderConstruction, activeRoomCode, timeMode, targetArrivalTime]);
 
   const mergeStationsByMember = useMemo(() => {
     const map = new Map<number, Set<string>>();
@@ -359,9 +365,11 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
               <Route className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
               <span>{activePlan.plan_title}</span>
             </div>
-            <div className="text-[10px] text-slate-300 mt-0.5 flex items-center gap-2">
+            <div className="text-[10px] text-slate-300 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span className="text-emerald-300 font-semibold">
-                Arrive {formatClockOffset(startTime, activePlan.total_arrival_clock_min)}
+                {timeMode === 'arrive' && targetArrivalTime
+                  ? `Reach by ${formatTime12h(targetArrivalTime)} • Start ${formatClockOffset(startTime, 0)}`
+                  : `Arrive ${formatClockOffset(startTime, activePlan.total_arrival_clock_min)}`}
               </span>
               <span>•</span>
               <span>
@@ -507,7 +515,7 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
           const color = getFriendColor(it.friend_index);
           const isFocused = focusedFriendIndex === it.friend_index;
           const isExpanded = expandedFriend === it.friend_index;
-          const fare = estimateItineraryFare(it, edges);
+          const fare = estimateItineraryFare(it, edges, startTime);
           const bufMin = it.reach_buffer_min || 0;
 
           return (
@@ -565,7 +573,10 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
                       <span>{Math.round(it.total_ride_time_min)}m</span>
                       <span>•</span>
                       <span className="font-bold text-slate-700 dark:text-slate-200">
-                        ₹{fare.standardFareInr}
+                        ₹{fare.offPeakFareInr ?? fare.smartCardFareInr} Card
+                      </span>
+                      <span className="text-slate-400">
+                        (₹{fare.standardFareInr})
                       </span>
                     </div>
                   </div>
@@ -594,23 +605,34 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
 
               {isExpanded && (
                 <div className="px-3 py-2.5 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5 border-t border-slate-100 dark:border-slate-800">
-                  {/* Fare & Smart Card Estimate + Buffer Details */}
-                  <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                      <IndianRupee className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>
-                        Fare <strong>₹{fare.standardFareInr}</strong>
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {' '}
-                          (₹{fare.smartCardFareInr} Smart Card • {fare.distanceKm} km)
+                  {/* DMRC Official Fare & Smart Card / Off-Peak Breakdown + Buffer Details */}
+                  <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-1 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200 flex-wrap">
+                        <IndianRupee className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span>
+                          Token <strong>₹{fare.standardFareInr}</strong>
+                          <span className="mx-1 text-slate-400">•</span>
+                          <strong className="text-emerald-700 dark:text-emerald-400">
+                            Smart Card ₹{fare.smartCardFareInr}
+                          </strong>{' '}
+                          <span className="text-slate-500 dark:text-slate-400">(10% off)</span>
+                          {fare.offPeakFareInr !== null && (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 font-bold text-[10px]">
+                              Off-Peak ₹{fare.offPeakFareInr} (20% off)
+                            </span>
+                          )}
                         </span>
-                      </span>
+                      </div>
+                      {bufMin > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-semibold text-[10px]">
+                          +{bufMin}m reach buffer
+                        </span>
+                      )}
                     </div>
-                    {bufMin > 0 && (
-                      <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-semibold text-[10px]">
-                        +{bufMin}m station reach included
-                      </span>
-                    )}
+                    <div className="text-[10px] text-slate-400 dark:text-slate-500">
+                      {fare.distanceKm} km route • {fare.fareNote}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1">

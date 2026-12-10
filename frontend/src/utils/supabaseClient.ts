@@ -9,6 +9,7 @@ import {
   MeetupRoomState,
   RegisterRequest,
   SavedMemberItem,
+  TimeSchedulingMode,
   SearchHistoryCreate,
   SearchHistoryCreateResponse,
   SearchHistoryFriend,
@@ -560,6 +561,12 @@ function mapRoomMember(row: any): MeetupRoomMember {
     origin_station_id: String(row.origin_station_id || ''),
     reach_buffer_min: Number(row.reach_buffer_min || 0),
     status: (row.status || 'planning') as LiveMemberStatus,
+    latitude: row.latitude != null ? Number(row.latitude) : null,
+    longitude: row.longitude != null ? Number(row.longitude) : null,
+    nearest_station_id: String(row.nearest_station_id || ''),
+    nearest_station_distance_km:
+      row.nearest_station_distance_km != null ? Number(row.nearest_station_distance_km) : null,
+    location_updated_at: row.location_updated_at || null,
     updated_at: String(row.updated_at || ''),
   };
 }
@@ -588,6 +595,8 @@ export async function getMeetupRoomSupabase(roomCode: string): Promise<MeetupRoo
     host_name: room.host_name || 'Host',
     destination_station_id: room.destination_station_id || '',
     start_time: room.start_time || '',
+    time_mode: (room.time_mode === 'arrive' ? 'arrive' : 'depart') as TimeSchedulingMode,
+    target_arrival_time: room.target_arrival_time || '',
     include_under_construction: Boolean(room.include_under_construction),
     created_at: room.created_at || '',
     updated_at: room.updated_at || '',
@@ -614,10 +623,13 @@ export async function createMeetupRoomSupabase(req: CreateRoomRequest): Promise<
     host_name: cleanHost,
     destination_station_id: (req.destination_station_id || '').trim(),
     start_time: (req.start_time || '').trim(),
+    time_mode: req.time_mode === 'arrive' ? 'arrive' : 'depart',
+    target_arrival_time: (req.target_arrival_time || '').trim(),
     include_under_construction: Boolean(req.include_under_construction),
   });
   if (insErr) throw new SupabaseApiError(insErr.message, 400);
 
+  const locTs = req.latitude != null && req.longitude != null ? new Date().toISOString() : null;
   const seedList =
     req.initial_friends && req.initial_friends.length > 0
       ? req.initial_friends.map((f, idx) => ({
@@ -627,6 +639,15 @@ export async function createMeetupRoomSupabase(req: CreateRoomRequest): Promise<
           origin_station_id: (f.origin_station_id || '').trim(),
           reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(f.reach_buffer_min || 0)))),
           status: 'planning',
+          ...(idx === 0 && locTs
+            ? {
+                latitude: req.latitude,
+                longitude: req.longitude,
+                nearest_station_id: req.nearest_station_id || '',
+                nearest_station_distance_km: req.nearest_station_distance_km ?? null,
+                location_updated_at: locTs,
+              }
+            : {}),
         }))
       : [
           {
@@ -636,6 +657,15 @@ export async function createMeetupRoomSupabase(req: CreateRoomRequest): Promise<
             origin_station_id: (req.origin_station_id || '').trim(),
             reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(req.reach_buffer_min || 0)))),
             status: 'planning',
+            ...(locTs
+              ? {
+                  latitude: req.latitude,
+                  longitude: req.longitude,
+                  nearest_station_id: req.nearest_station_id || '',
+                  nearest_station_distance_km: req.nearest_station_distance_km ?? null,
+                  location_updated_at: locTs,
+                }
+              : {}),
           },
         ];
 
@@ -649,12 +679,20 @@ export async function createMeetupRoomSupabase(req: CreateRoomRequest): Promise<
 
 export async function updateMeetupRoomSupabase(
   roomCode: string,
-  patch: { destination_station_id?: string; start_time?: string; include_under_construction?: boolean }
+  patch: {
+    destination_station_id?: string;
+    start_time?: string;
+    time_mode?: TimeSchedulingMode;
+    target_arrival_time?: string;
+    include_under_construction?: boolean;
+  }
 ): Promise<MeetupRoomState> {
   const code = roomCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (patch.destination_station_id !== undefined) updates.destination_station_id = patch.destination_station_id.trim();
   if (patch.start_time !== undefined) updates.start_time = patch.start_time.trim();
+  if (patch.time_mode !== undefined) updates.time_mode = patch.time_mode === 'arrive' ? 'arrive' : 'depart';
+  if (patch.target_arrival_time !== undefined) updates.target_arrival_time = patch.target_arrival_time.trim();
   if (patch.include_under_construction !== undefined) updates.include_under_construction = Boolean(patch.include_under_construction);
 
   const { error } = await supabase
@@ -674,22 +712,41 @@ export async function upsertMeetupRoomMemberSupabase(
     origin_station_id: string;
     reach_buffer_min?: number;
     status?: LiveMemberStatus;
+    latitude?: number | null;
+    longitude?: number | null;
+    nearest_station_id?: string;
+    nearest_station_distance_km?: number | null;
+    location_updated_at?: string | null;
   }
 ): Promise<MeetupRoomState> {
   const code = roomCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   const nowIso = new Date().toISOString();
-  const { error } = await supabase.from('meetup_room_members').upsert(
-    {
-      room_code: code,
-      client_id: member.client_id,
-      member_name: member.member_name.trim() || 'Member',
-      origin_station_id: (member.origin_station_id || '').trim(),
-      reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(member.reach_buffer_min || 0)))),
-      status: member.status || 'planning',
-      updated_at: nowIso,
-    },
-    { onConflict: 'room_code,client_id' }
-  );
+  const rowPayload: Record<string, unknown> = {
+    room_code: code,
+    client_id: member.client_id,
+    member_name: member.member_name.trim() || 'Member',
+    origin_station_id: (member.origin_station_id || '').trim(),
+    reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(member.reach_buffer_min || 0)))),
+    status: member.status || 'planning',
+    updated_at: nowIso,
+  };
+  if (member.latitude !== undefined && member.latitude !== null) rowPayload.latitude = member.latitude;
+  if (member.longitude !== undefined && member.longitude !== null) rowPayload.longitude = member.longitude;
+  if (member.nearest_station_id !== undefined && member.nearest_station_id !== '') {
+    rowPayload.nearest_station_id = member.nearest_station_id;
+  }
+  if (member.nearest_station_distance_km !== undefined && member.nearest_station_distance_km !== null) {
+    rowPayload.nearest_station_distance_km = member.nearest_station_distance_km;
+  }
+  if (member.location_updated_at) {
+    rowPayload.location_updated_at = member.location_updated_at;
+  } else if (member.latitude != null && member.longitude != null) {
+    rowPayload.location_updated_at = nowIso;
+  }
+
+  const { error } = await supabase
+    .from('meetup_room_members')
+    .upsert(rowPayload, { onConflict: 'room_code,client_id' });
   if (error) throw new SupabaseApiError(error.message, 400);
   await supabase.from('meetup_rooms').update({ updated_at: nowIso }).eq('room_code', code);
   return getMeetupRoomSupabase(code);

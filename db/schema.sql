@@ -106,6 +106,8 @@ CREATE TABLE IF NOT EXISTS meetup_rooms (
     host_name TEXT NOT NULL DEFAULT 'Host',
     destination_station_id TEXT NOT NULL DEFAULT '',
     start_time TEXT NOT NULL DEFAULT '',
+    time_mode TEXT NOT NULL DEFAULT 'depart',
+    target_arrival_time TEXT NOT NULL DEFAULT '',
     include_under_construction BOOLEAN NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -119,6 +121,11 @@ CREATE TABLE IF NOT EXISTS meetup_room_members (
     origin_station_id TEXT NOT NULL DEFAULT '',
     reach_buffer_min INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'planning',
+    latitude REAL,
+    longitude REAL,
+    nearest_station_id TEXT NOT NULL DEFAULT '',
+    nearest_station_distance_km REAL,
+    location_updated_at TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     UNIQUE(room_code, client_id),
     FOREIGN KEY(room_code) REFERENCES meetup_rooms(room_code) ON DELETE CASCADE
