@@ -144,6 +144,75 @@ export function decodeSharedUrlParams(): {
   return { sharedPlan: null, roomCode };
 }
 
+function execCommandCopySync(text: string): boolean {
+  if (typeof document === 'undefined' || !document.body) return false;
+  let textarea: HTMLTextAreaElement | null = null;
+  try {
+    const active = document.activeElement as HTMLElement | null;
+    textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '0';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    textarea.style.fontSize = '16px';
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    textarea = null;
+    if (active && typeof active.focus === 'function') {
+      try {
+        active.focus({ preventScroll: true });
+      } catch {
+        // Ignore focus restoration errors
+      }
+    }
+    return Boolean(ok);
+  } catch {
+    if (textarea && textarea.parentNode) {
+      textarea.parentNode.removeChild(textarea);
+    }
+    return false;
+  }
+}
+
+/**
+ * Reliable clipboard copy across Capacitor Android WebView, Mobile Chrome/Safari, and Desktop.
+ * Uses native Android ClipboardManager bridge when inside the APK, synchronous execCommand inside
+ * the user-activation tick, and navigator.clipboard.writeText.
+ */
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text || typeof window === 'undefined') return false;
+
+  const nativeBridge = (window as { AndroidNativeBridge?: { copyText?: (val: string) => boolean } })
+    .AndroidNativeBridge;
+  if (nativeBridge && typeof nativeBridge.copyText === 'function') {
+    try {
+      if (nativeBridge.copyText(text)) {
+        return true;
+      }
+    } catch {
+      // Fall through to web clipboard methods
+    }
+  }
+
+  const syncCopied = execCommandCopySync(text);
+
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return syncCopied;
+    }
+  }
+
+  return syncCopied;
+}
+
 export function buildWhatsAppShareUrl(
   plan: ProgressivePlan,
   startTime: string,

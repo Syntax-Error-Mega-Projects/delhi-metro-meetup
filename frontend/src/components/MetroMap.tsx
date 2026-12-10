@@ -36,6 +36,8 @@ interface MetroMapProps {
   focusTarget: { id: string; seq: number } | null;
   fitTrigger: number;
   liveTelemetries?: MemberLiveTelemetry[];
+  mobileScheduleSlot?: React.ReactNode;
+  onSubOverlayChange?: (isOpen: boolean, dismiss: () => void) => void;
   onChangeClickMode: (mode: MapClickMode) => void;
   onAddMemberAtStation: (station: Station) => void;
   onAssignFriendOrigin: (friendIndex: number, station: Station) => void;
@@ -194,6 +196,8 @@ export const MetroMap: React.FC<MetroMapProps> = ({
   focusTarget,
   fitTrigger,
   liveTelemetries = [],
+  mobileScheduleSlot,
+  onSubOverlayChange,
   onChangeClickMode,
   onAddMemberAtStation,
   onAssignFriendOrigin,
@@ -809,6 +813,22 @@ export const MetroMap: React.FC<MetroMapProps> = ({
     }
     return matched;
   }, [stations, searchTerm]);
+
+  const dismissSubOverlays = useCallback(() => {
+    setInspectedStation(null);
+    setShowLegend(false);
+    setSearchOpen(false);
+  }, []);
+
+  const onSubOverlayChangeRef = useRef(onSubOverlayChange);
+  onSubOverlayChangeRef.current = onSubOverlayChange;
+
+  const hasSubOverlayOpen =
+    inspectedStation !== null || showLegend || (searchOpen && searchResults.length > 0);
+
+  useEffect(() => {
+    onSubOverlayChangeRef.current?.(hasSubOverlayOpen, dismissSubOverlays);
+  }, [hasSubOverlayOpen, dismissSubOverlays]);
 
   const fontSize = Math.max(7.0, Math.min(10.5, 11.4 / Math.pow(zoomScale, 0.25)));
 
@@ -1434,6 +1454,16 @@ export const MetroMap: React.FC<MetroMapProps> = ({
             {showAllLabels === 'all' ? 'Labels: All' : 'Labels: Auto'}
           </button>
         </div>
+
+        {/* Mobile Schedule Quick Pill (Left of Ph-IV/V toggle to keep App Header uncongested) */}
+        {mobileScheduleSlot && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="sm:hidden absolute top-2.5 left-2.5 z-20"
+          >
+            {mobileScheduleSlot}
+          </div>
+        )}
 
         {/* Top-Right Legend & Future Corridors Pill */}
         <div

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AuthResponse, Station } from '../types';
 import * as api from '../services/api';
 import { StationSelect } from './StationSelect';
@@ -64,6 +64,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setError(null);
     setLocationError(null);
   };
+
+  useEffect(() => {
+    const onBack = (ev: Event) => {
+      if (mode === 'register') {
+        ev.preventDefault();
+        switchMode('login');
+      }
+    };
+    window.addEventListener('dmm:auth-back', onBack);
+    return () => window.removeEventListener('dmm:auth-back', onBack);
+  }, [mode]);
 
   const handleAutoDetectStation = async () => {
     if (locating || submitting) return;

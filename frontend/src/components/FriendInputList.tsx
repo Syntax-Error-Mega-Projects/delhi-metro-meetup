@@ -11,6 +11,7 @@ import {
   Loader2,
   LocateFixed,
   LogIn,
+  Minus,
   Plus,
   Trash2,
   UserPlus,
@@ -23,6 +24,64 @@ export interface MemberDraft {
   stationId: string;
   seq: number;
 }
+
+const clampMinutes = (val: number) => Math.max(0, Math.min(120, Math.round(val)));
+
+const MinutesBufferInput: React.FC<{
+  value: number;
+  onChange: (minutes: number) => void;
+  compact?: boolean;
+}> = ({ value, onChange, compact = false }) => {
+  const handleTextChange = (raw: string) => {
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) {
+      onChange(0);
+      return;
+    }
+    onChange(clampMinutes(parseInt(digits, 10)));
+  };
+
+  return (
+    <div
+      className={`inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden shrink-0 ${
+        compact ? 'h-[38px]' : 'h-8'
+      }`}
+      title="Time buffer (minutes) to reach starting metro station"
+    >
+      <button
+        type="button"
+        onClick={() => onChange(clampMinutes(value - 1))}
+        disabled={value <= 0}
+        className="px-2 h-full text-slate-500 hover:text-indigo-600 dark:text-slate-300 dark:hover:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-35 flex items-center justify-center transition-colors"
+        aria-label="Decrease buffer by 1 minute"
+      >
+        <Minus className="w-3 h-3" />
+      </button>
+      <div className="flex items-center border-x border-slate-100 dark:border-slate-700 px-1">
+        <input
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          value={String(value)}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => handleTextChange(e.target.value)}
+          className="w-8 text-center text-[11px] font-extrabold bg-transparent text-slate-800 dark:text-slate-100 focus:outline-none"
+          aria-label="Reach time buffer in minutes"
+        />
+        <span className="text-[10px] font-bold text-slate-400 pr-0.5 select-none">m</span>
+      </div>
+      <button
+        type="button"
+        onClick={() => onChange(clampMinutes(value + 1))}
+        disabled={value >= 120}
+        className="px-2 h-full text-slate-500 hover:text-indigo-600 dark:text-slate-300 dark:hover:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-35 flex items-center justify-center transition-colors"
+        aria-label="Increase buffer by 1 minute"
+      >
+        <Plus className="w-3 h-3" />
+      </button>
+    </div>
+  );
+};
 
 interface FriendInputListProps {
   friends: FriendInput[];
@@ -313,23 +372,33 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
               listMaxHeightClass="max-h-40"
             />
 
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1">
-                <Clock className="w-3 h-3 text-slate-400" />
-                Time to reach station
-              </span>
-              <select
-                value={draftBufferMin}
-                onChange={(e) => setDraftBufferMin(Number(e.target.value))}
-                className="px-2 py-1 text-[11px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
-              >
-                <option value={0}>At station (+0m)</option>
-                <option value={5}>+5 min walk</option>
-                <option value={10}>+10 min feeder</option>
-                <option value={15}>+15 min feeder</option>
-                <option value={20}>+20 min feeder</option>
-                <option value={30}>+30 min feeder</option>
-              </select>
+            <div className="space-y-1.5 pt-0.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1">
+                  <Clock className="w-3 h-3 text-slate-400" />
+                  Time to reach station
+                </span>
+                <MinutesBufferInput
+                  value={draftBufferMin}
+                  onChange={setDraftBufferMin}
+                />
+              </div>
+              <div className="flex items-center justify-end gap-1 flex-wrap">
+                {[0, 5, 10, 15, 20].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setDraftBufferMin(preset)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                      draftBufferMin === preset
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                    }`}
+                  >
+                    {preset === 0 ? 'At gate' : `+${preset}m`}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -426,19 +495,11 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
                     error={friendError?.origin}
                   />
                 </div>
-                <select
+                <MinutesBufferInput
                   value={friend.reach_buffer_min || 0}
-                  onChange={(e) => handleBufferChange(index, Number(e.target.value))}
-                  title="Walk / e-rickshaw buffer to reach starting metro station"
-                  className="h-[38px] px-2 text-[11px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-200 shrink-0 focus:outline-none focus:border-indigo-500"
-                >
-                  <option value={0}>+0m</option>
-                  <option value={5}>+5m</option>
-                  <option value={10}>+10m</option>
-                  <option value={15}>+15m</option>
-                  <option value={20}>+20m</option>
-                  <option value={30}>+30m</option>
-                </select>
+                  onChange={(mins) => handleBufferChange(index, mins)}
+                  compact
+                />
               </div>
             </div>
           );

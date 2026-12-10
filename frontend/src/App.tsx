@@ -187,6 +187,9 @@ function App() {
   destinationIdRef.current = destinationId;
   const lastGpsSentRef = useRef<{ lat: number; lng: number; at: number } | null>(null);
   const lastRoomPlanKeyRef = useRef<string>('');
+  const [mapOverlayOpen, setMapOverlayOpen] = useState(false);
+  const mapOverlayDismissRef = useRef<(() => void) | null>(null);
+  const navTrailRef = useRef<string[]>(['root']);
 
   const requestSeqRef = useRef(0);
   const currentUserRef = useRef<UserProfile | null>(null);
@@ -803,6 +806,112 @@ function App() {
 
   const destinationName = stationNameById.get(destinationId) || 'No destination';
 
+  const applyNavKeyToState = useCallback((restoreKey: string) => {
+    setShowIOSInstallModal(restoreKey === 'modal:install');
+    setLiveRoomModalOpen(restoreKey === 'modal:live');
+    setProfileModalOpen(restoreKey === 'modal:profile');
+    setAuthModalOpen(restoreKey === 'modal:auth');
+    if (restoreKey.startsWith('sheet:')) {
+      setMobilePanelOpen(true);
+      setMobileTab(restoreKey.slice(6) as MobileSheetTab);
+    } else {
+      setMobilePanelOpen(false);
+    }
+    if (restoreKey !== 'mode:pick') {
+      setClickMode({ type: 'inspect' });
+    }
+    if (restoreKey !== 'mode:focus') {
+      setFocusedFriendIndex(null);
+    }
+    if (restoreKey !== 'map:overlay') {
+      mapOverlayDismissRef.current?.();
+    }
+  }, []);
+
+  const isMainUiActive = !loading && Boolean(currentUser || guestMode);
+  const activeNavKey = useMemo(() => {
+    if (!isMainUiActive) return 'root';
+    if (showIOSInstallModal) return 'modal:install';
+    if (liveRoomModalOpen) return 'modal:live';
+    if (profileModalOpen) return 'modal:profile';
+    if (authModalOpen) return 'modal:auth';
+    if (mobilePanelOpen) return `sheet:${mobileTab}`;
+    if (clickMode.type !== 'inspect') return 'mode:pick';
+    if (focusedFriendIndex !== null) return 'mode:focus';
+    if (mapOverlayOpen) return 'map:overlay';
+    return 'root';
+  }, [
+    isMainUiActive,
+    showIOSInstallModal,
+    liveRoomModalOpen,
+    profileModalOpen,
+    authModalOpen,
+    mobilePanelOpen,
+    mobileTab,
+    clickMode.type,
+    focusedFriendIndex,
+    mapOverlayOpen,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isMainUiActive) return;
+    const trail = navTrailRef.current;
+    const currentDepth = trail.length - 1;
+    const topKey = trail[currentDepth];
+    if (activeNavKey === topKey) return;
+
+    if (activeNavKey === 'root') {
+      navTrailRef.current = ['root'];
+      if (currentDepth > 0) {
+        window.history.go(-currentDepth);
+      }
+      return;
+    }
+
+    if (topKey === 'map:overlay') {
+      navTrailRef.current = [...trail.slice(0, -1), activeNavKey];
+      window.history.replaceState({ dmmDepth: currentDepth }, '');
+      return;
+    }
+
+    const nextTrail = [...trail, activeNavKey];
+    navTrailRef.current = nextTrail;
+    window.history.pushState({ dmmDepth: nextTrail.length - 1 }, '');
+  }, [activeNavKey, isMainUiActive]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (typeof window.history.state?.dmmDepth !== 'number') {
+      window.history.replaceState({ ...(window.history.state || {}), dmmDepth: 0 }, '');
+    }
+    const onPopState = (ev: PopStateEvent) => {
+      const targetDepth = typeof ev.state?.dmmDepth === 'number' ? ev.state.dmmDepth : 0;
+      const currentDepth = navTrailRef.current.length - 1;
+      if (targetDepth >= currentDepth) return;
+      const trimmed = navTrailRef.current.slice(0, targetDepth + 1);
+      navTrailRef.current = trimmed.length > 0 ? trimmed : ['root'];
+      const restoreKey = navTrailRef.current[navTrailRef.current.length - 1] || 'root';
+      applyNavKeyToState(restoreKey);
+    };
+    (window as { __handleAndroidBack?: () => boolean }).__handleAndroidBack = () => {
+      const authBackEv = new CustomEvent('dmm:auth-back', { cancelable: true });
+      window.dispatchEvent(authBackEv);
+      if (authBackEv.defaultPrevented) {
+        return true;
+      }
+      if (navTrailRef.current.length > 1) {
+        window.history.back();
+        return true;
+      }
+      return false;
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      delete (window as { __handleAndroidBack?: () => boolean }).__handleAndroidBack;
+    };
+  }, [applyNavKeyToState]);
+
   const iosInstallModal = showIOSInstallModal ? (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
       <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 space-y-3">
@@ -889,14 +998,54 @@ function App() {
     );
   }
 
+  const renderSchedulePicker = (compactMobile: boolean) => (
+    <div
+      className={`items-center gap-0.5 border border-slate-200 dark:border-slate-700 p-0.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 ${
+        compactMobile
+          ? 'flex sm:hidden bg-white/95 dark:bg-slate-900/95 rounded-xl shadow'
+          : 'hidden sm:flex bg-slate-100 dark:bg-slate-800 rounded-lg shrink-0'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() =>
+          handleScheduleChange(
+            timeMode === 'depart' ? 'arrive' : 'depart',
+            timeMode === 'depart' ? targetArrivalTime : startTime
+          )
+        }
+        className={`px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold flex items-center gap-0.5 transition-colors ${
+          timeMode === 'arrive'
+            ? 'bg-emerald-600 text-white'
+            : 'text-indigo-700 dark:text-indigo-300 hover:bg-white/70 dark:hover:bg-slate-700'
+        }`}
+        title={
+          timeMode === 'arrive'
+            ? 'Reach-by target active (tap to switch to Leave time)'
+            : 'Leave time active (tap to switch to Reach-by time)'
+        }
+      >
+        <Clock className="w-2.5 h-2.5 shrink-0" />
+        <span>{timeMode === 'arrive' ? 'Reach' : 'Leave'}</span>
+      </button>
+      <input
+        type="time"
+        value={timeMode === 'arrive' ? targetArrivalTime : startTime}
+        onChange={(e) => handleScheduleChange(timeMode, e.target.value)}
+        className="bg-transparent text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none w-[62px] sm:w-[70px] pr-1"
+        aria-label={timeMode === 'arrive' ? 'Target reach time at destination' : 'Departure time'}
+      />
+    </div>
+  );
+
   return (
     <div className="fixed inset-0 h-[100dvh] w-full bg-slate-50 dark:bg-slate-950 flex flex-col overflow-hidden overscroll-none">
       {/* Compact Top App Header */}
       <header className="h-12 shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-4 flex items-center justify-between gap-2 z-30 overflow-hidden">
-        <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0 overflow-hidden">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
           <span className="text-lg sm:text-xl shrink-0">🚇</span>
-          <div className="flex-1 min-w-0 overflow-hidden">
-            <h1 className="text-[13px] sm:text-base font-extrabold text-slate-900 dark:text-slate-100 leading-tight truncate">
+          <div className="min-w-0">
+            <h1 className="text-[14px] sm:text-base font-extrabold text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap">
               <span className="sm:hidden">Metro Meetup</span>
               <span className="hidden sm:inline">Delhi-NCR Metro Meetup</span>
             </h1>
@@ -906,7 +1055,7 @@ function App() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {/* Install / APK Button (shown when not already running standalone) */}
           {!isStandalone && (
             <button
@@ -931,38 +1080,8 @@ function App() {
             {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
 
-          {/* Real Clock Departure / Target Reach Time Picker */}
-          <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg p-0.5 text-[11px] font-bold text-slate-700 dark:text-slate-200 shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                handleScheduleChange(
-                  timeMode === 'depart' ? 'arrive' : 'depart',
-                  timeMode === 'depart' ? targetArrivalTime : startTime
-                )
-              }
-              className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold flex items-center gap-0.5 transition-colors ${
-                timeMode === 'arrive'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-indigo-700 dark:text-indigo-300 hover:bg-white/70 dark:hover:bg-slate-700'
-              }`}
-              title={
-                timeMode === 'arrive'
-                  ? 'Reach-by target active (tap to switch to Leave time)'
-                  : 'Leave time active (tap to switch to Reach-by time)'
-              }
-            >
-              <Clock className="w-2.5 h-2.5 shrink-0" />
-              <span>{timeMode === 'arrive' ? 'Reach' : 'Leave'}</span>
-            </button>
-            <input
-              type="time"
-              value={timeMode === 'arrive' ? targetArrivalTime : startTime}
-              onChange={(e) => handleScheduleChange(timeMode, e.target.value)}
-              className="bg-transparent text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none w-[58px] sm:w-[70px] pr-1"
-              aria-label={timeMode === 'arrive' ? 'Target reach time at destination' : 'Departure time'}
-            />
-          </div>
+          {/* Desktop/Tablet Departure or Target Reach Time Picker (mobile moves neatly onto map sub-row) */}
+          {renderSchedulePicker(false)}
 
           {/* Live Room Button */}
           <button
@@ -1244,7 +1363,7 @@ function App() {
 
           {/* Floating focused-friend reset pill on map */}
           {focusedFriendIndex !== null && friends[focusedFriendIndex] && (
-            <div className="absolute top-14 left-2.5 z-20 bg-indigo-600 text-white px-2.5 py-1 rounded-xl shadow-lg text-[11px] font-bold flex items-center gap-1.5">
+            <div className="absolute top-[98px] sm:top-14 left-2.5 z-20 bg-indigo-600 text-white px-2.5 py-1 rounded-xl shadow-lg text-[11px] font-bold flex items-center gap-1.5">
               <span>{friends[focusedFriendIndex].name || `Member ${focusedFriendIndex + 1}`}&apos;s route</span>
               <button
                 type="button"
@@ -1315,6 +1434,11 @@ function App() {
             focusTarget={focusTarget}
             fitTrigger={fitTrigger}
             liveTelemetries={liveTelemetries}
+            mobileScheduleSlot={renderSchedulePicker(true)}
+            onSubOverlayChange={(open, dismiss) => {
+              mapOverlayDismissRef.current = dismiss;
+              setMapOverlayOpen(open);
+            }}
             onChangeClickMode={setClickMode}
             onAddMemberAtStation={handleAddMemberAtStation}
             onAssignFriendOrigin={handleAssignFriendOrigin}

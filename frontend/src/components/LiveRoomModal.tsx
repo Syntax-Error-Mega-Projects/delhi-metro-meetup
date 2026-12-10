@@ -11,7 +11,7 @@ import * as api from '../services/api';
 import { StationSelect } from './StationSelect';
 import { findNearestStation } from '../utils/nearestStation';
 import { MemberLiveTelemetry, estimateApproachMinutes } from '../utils/liveLocationEngine';
-import { buildPlanShareUrl } from '../utils/sharePlan';
+import { buildPlanShareUrl, copyTextToClipboard } from '../utils/sharePlan';
 import { getFriendColor } from '../constants/lines';
 import {
   AlertCircle,
@@ -99,6 +99,7 @@ export const LiveRoomModal: React.FC<LiveRoomModalProps> = ({
   const [locating, setLocating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const probeBrowserLocationOnce = (): Promise<{
@@ -363,14 +364,21 @@ export const LiveRoomModal: React.FC<LiveRoomModalProps> = ({
 
   const handleCopyInvite = async () => {
     if (!inviteUrl || !room) return;
-    try {
-      await navigator.clipboard.writeText(
-        `🚇 Join my Live Delhi Metro Meetup Room (${room.room_code})\n\n${inviteUrl}`
-      );
+    const ok = await copyTextToClipboard(
+      `🚇 Join my Live Delhi Metro Meetup Room (${room.room_code})\n\n${inviteUrl}`
+    );
+    if (ok) {
       setCopiedInvite(true);
-      setTimeout(() => setCopiedInvite(false), 2000);
-    } catch {
-      // Ignore clipboard restrictions
+      window.setTimeout(() => setCopiedInvite(false), 2000);
+    }
+  };
+
+  const handleCopyCode = async () => {
+    if (!room?.room_code) return;
+    const ok = await copyTextToClipboard(room.room_code);
+    if (ok) {
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 2000);
     }
   };
 
@@ -448,8 +456,23 @@ export const LiveRoomModal: React.FC<LiveRoomModalProps> = ({
                     <span className="text-[10px] uppercase tracking-wider font-bold text-violet-200">
                       Room Code
                     </span>
-                    <div className="text-xl font-mono font-extrabold tracking-[0.2em]">
-                      {room.room_code}
+                    <div className="flex items-center gap-2">
+                      <span className="text-xl font-mono font-extrabold tracking-[0.2em]">
+                        {room.room_code}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopyCode}
+                        className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-bold inline-flex items-center gap-1"
+                        title="Copy Room Code"
+                      >
+                        {copiedCode ? (
+                          <Check className="w-3 h-3 text-emerald-300" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
+                      </button>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
