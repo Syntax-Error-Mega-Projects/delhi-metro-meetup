@@ -5,6 +5,7 @@ import { StationSelect } from './StationSelect';
 import { detectNearestStationFromBrowser } from '../utils/nearestStation';
 import {
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   Compass,
   Download,
@@ -28,6 +29,7 @@ interface AuthModalProps {
   onInstallClick?: () => void;
   onSuccess: (res: AuthResponse) => void;
   onContinueGuest?: () => void;
+  onBack?: () => void;
   onClose?: () => void;
 }
 
@@ -40,9 +42,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onInstallClick,
   onSuccess,
   onContinueGuest,
+  onBack,
   onClose,
 }) => {
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -66,15 +73,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   useEffect(() => {
-    const onBack = (ev: Event) => {
-      if (mode === 'register') {
+    const onAuthBack = (ev: Event) => {
+      if (mode !== initialMode) {
         ev.preventDefault();
-        switchMode('login');
+        switchMode(initialMode);
+      } else if (onBack) {
+        ev.preventDefault();
+        onBack();
       }
     };
-    window.addEventListener('dmm:auth-back', onBack);
-    return () => window.removeEventListener('dmm:auth-back', onBack);
-  }, [mode]);
+    window.addEventListener('dmm:auth-back', onAuthBack);
+    return () => window.removeEventListener('dmm:auth-back', onAuthBack);
+  }, [mode, initialMode, onBack]);
 
   const handleAutoDetectStation = async () => {
     if (locating || submitting) return;
@@ -182,9 +192,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* Purple Hero Top Header */}
         <div className="relative shrink-0 px-6 pt-5 pb-9 sm:pt-7 sm:pb-10 text-white overflow-hidden">
           <div className="relative z-10 flex items-center justify-between mb-4">
-            <div className="inline-flex items-center gap-1.5 bg-white/15 backdrop-blur-sm border border-white/20 px-2.5 py-1 rounded-full text-[11px] font-bold">
-              <span>🚇</span>
-              <span>Delhi-NCR Metro</span>
+            <div className="flex items-center gap-2">
+              {onBack && (
+                <button
+                  type="button"
+                  onClick={onBack}
+                  className="p-1.5 bg-white/15 hover:bg-white/25 border border-white/20 rounded-full text-white transition-colors"
+                  aria-label="Back"
+                  title="Back"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <div className="inline-flex items-center gap-1.5 bg-white/15 backdrop-blur-sm border border-white/20 px-2.5 py-1 rounded-full text-[11px] font-bold">
+                <img src="./icons/icon-192.png" alt="Metro Meetup" className="w-4 h-4 rounded-sm shrink-0" />
+                <span>Delhi-NCR Metro</span>
+              </div>
             </div>
 
             <div className="flex items-center gap-1.5">

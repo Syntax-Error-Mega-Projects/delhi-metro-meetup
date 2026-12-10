@@ -1,7 +1,7 @@
 {
   "name": "Delhi-NCR Metro Meetup",
   "short_name": "Metro Meetup",
-  "description": "Zero-U-turn group metro meetup planner across 355 Delhi-NCR stations. Works completely offline.",
+  "description": "Zero-U-turn group metro meetup planner across 360 Delhi-NCR stations. Works completely offline.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

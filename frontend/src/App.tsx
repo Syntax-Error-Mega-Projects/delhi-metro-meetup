@@ -21,6 +21,7 @@ import { LiveRoomModal } from './components/LiveRoomModal';
 import { MetroMap } from './components/MetroMap';
 import { AuthModal } from './components/AuthModal';
 import { ProfileModal } from './components/ProfileModal';
+import { WebLandingPage } from './components/WebLandingPage';
 import { getFriendColor } from './constants/lines';
 import {
   computeEffectiveStartTime,
@@ -169,6 +170,10 @@ function App() {
   // Auth, Profile, History & Previous Members State
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [guestMode, setGuestMode] = useState<boolean>(false);
+  const [showWebLanding, setShowWebLanding] = useState<boolean>(
+    () => !isRunningInNativeOrStandaloneApp()
+  );
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register'>('login');
   const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>([]);
   const [savedMembers, setSavedMembers] = useState<SavedMemberItem[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -199,7 +204,7 @@ function App() {
     document.documentElement.classList.toggle('dark', darkMode);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      const isAuthEntry = !currentUser && !guestMode;
+      const isAuthEntry = !currentUser && !guestMode && !showWebLanding;
       metaTheme.setAttribute(
         'content',
         darkMode ? '#0F172A' : isAuthEntry ? '#5B21B6' : '#4F46E5'
@@ -210,7 +215,7 @@ function App() {
     } catch {
       // Ignore storage failures in restricted contexts
     }
-  }, [darkMode, currentUser, guestMode]);
+  }, [darkMode, currentUser, guestMode, showWebLanding]);
 
   const stationNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -537,6 +542,8 @@ function App() {
     api.logoutUser();
     setCurrentUser(null);
     setGuestMode(false);
+    setShowWebLanding(!isStandalone);
+    setAuthInitialMode('login');
     setSearchHistory([]);
     setSavedMembers([]);
     setProfileModalOpen(false);
@@ -807,6 +814,11 @@ function App() {
   const destinationName = stationNameById.get(destinationId) || 'No destination';
 
   const applyNavKeyToState = useCallback((restoreKey: string) => {
+    if (restoreKey === 'root') {
+      setShowWebLanding(true);
+    } else if (restoreKey === 'gate:auth') {
+      setShowWebLanding(false);
+    }
     setShowIOSInstallModal(restoreKey === 'modal:install');
     setLiveRoomModalOpen(restoreKey === 'modal:live');
     setProfileModalOpen(restoreKey === 'modal:profile');
@@ -829,8 +841,12 @@ function App() {
   }, []);
 
   const isMainUiActive = !loading && Boolean(currentUser || guestMode);
+  const isNavReady = !loading;
   const activeNavKey = useMemo(() => {
-    if (!isMainUiActive) return 'root';
+    if (loading) return 'root';
+    if (!currentUser && !guestMode) {
+      return !showWebLanding && !isStandalone ? 'gate:auth' : 'root';
+    }
     if (showIOSInstallModal) return 'modal:install';
     if (liveRoomModalOpen) return 'modal:live';
     if (profileModalOpen) return 'modal:profile';
@@ -841,7 +857,11 @@ function App() {
     if (mapOverlayOpen) return 'map:overlay';
     return 'root';
   }, [
-    isMainUiActive,
+    loading,
+    currentUser,
+    guestMode,
+    showWebLanding,
+    isStandalone,
     showIOSInstallModal,
     liveRoomModalOpen,
     profileModalOpen,
@@ -854,7 +874,15 @@ function App() {
   ]);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !isMainUiActive) return;
+    if (typeof window === 'undefined' || !isNavReady) return;
+    if (isMainUiActive && navTrailRef.current[navTrailRef.current.length - 1] === 'gate:auth') {
+      const drop = navTrailRef.current.length - 1;
+      navTrailRef.current = ['root'];
+      if (drop > 0) {
+        window.history.go(-drop);
+      }
+      return;
+    }
     const trail = navTrailRef.current;
     const currentDepth = trail.length - 1;
     const topKey = trail[currentDepth];
@@ -877,7 +905,7 @@ function App() {
     const nextTrail = [...trail, activeNavKey];
     navTrailRef.current = nextTrail;
     window.history.pushState({ dmmDepth: nextTrail.length - 1 }, '');
-  }, [activeNavKey, isMainUiActive]);
+  }, [activeNavKey, isNavReady, isMainUiActive]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -982,15 +1010,34 @@ function App() {
   }
 
   if (!currentUser && !guestMode) {
+    if (showWebLanding && !isStandalone) {
+      return (
+        <WebLandingPage
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onLogin={() => {
+            setAuthInitialMode('login');
+            setShowWebLanding(false);
+          }}
+          onSignUp={() => {
+            setAuthInitialMode('register');
+            setShowWebLanding(false);
+          }}
+          onUseWeb={() => setGuestMode(true)}
+        />
+      );
+    }
     return (
       <>
         <AuthModal
+          initialMode={authInitialMode}
           stations={stations}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           canInstall={!isStandalone}
           onInstallClick={handleInstallClick}
           onSuccess={handleAuthSuccess}
+          onBack={!isStandalone ? () => setShowWebLanding(true) : undefined}
           onContinueGuest={() => setGuestMode(true)}
         />
         {iosInstallModal}
@@ -1043,7 +1090,11 @@ function App() {
       {/* Compact Top App Header */}
       <header className="h-12 shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-4 flex items-center justify-between gap-2 z-30 overflow-hidden">
         <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
-          <span className="text-lg sm:text-xl shrink-0">🚇</span>
+          <img
+            src="./icons/icon-192.png"
+            alt="Metro Meetup logo"
+            className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg shadow-xs shrink-0"
+          />
           <div className="min-w-0">
             <h1 className="text-[14px] sm:text-base font-extrabold text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap">
               <span className="sm:hidden">Metro Meetup</span>
