@@ -1,8 +1,8 @@
-const CACHE_NAME = "metro-meetup-1796887218938";
+const CACHE_NAME = "metro-meetup-1796888770324";
 const PRECACHE_URLS = [
   "./",
-  "./assets/index-BBPvryEh.js",
-  "./assets/index-_cS43J62.css",
+  "./assets/index-7q0EpRv1.js",
+  "./assets/index-CYEj2ldo.css",
   "./icons/apple-touch-icon.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
