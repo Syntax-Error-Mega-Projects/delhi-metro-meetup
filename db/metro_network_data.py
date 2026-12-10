@@ -79,14 +79,15 @@ def _build_dataset():
     POS: Dict[str, Tuple[float, float]] = {
         # North / Northwest
         "RITHALA": (595, 560),
-        "PITAMPURA": (810, 680),
-        "MADHUBAN_CHOWK": (810, 615),
-        "DEEPALI_CHOWK": (725, 565),
+        "ROHINI": (690, 605),
+        "MADHUBAN_CHOWK_RED": (786, 650),
+        "MADHUBAN_CHOWK": (786, 616),
+        "DEEPALI_CHOWK": (746, 678),
         "NETAJI_SUBHASH_PLACE": (920, 740),
         "INDERLOK": (1065, 820),
         "ASHOK_PARK_MAIN": (985, 920),
-        "PUNJABI_BAGH": (900, 920),
-        "PUNJABI_BAGH_WEST": (900, 865),
+        "PUNJABI_BAGH_WEST": (892, 920),
+        "PUNJABI_BAGH": (938, 920),
         "PEERAGARHI": (700, 920),
         "HAIDERPUR_BADLI_MOR": (1035, 385),
         "SAMAYPUR_BADLI": (990, 290),
@@ -116,10 +117,10 @@ def _build_dataset():
         "DURGABAI_DESHMUKH_SOUTH_CAMPUS": (965, 1385),
 
         # Central Delhi
-        "NABI_KARIM": (1185, 965),
+        "NABI_KARIM": (1212, 982),
         "RK_ASHRAM_MARG": (1210, 1085),
         "NEW_DELHI": (1280, 1005),
-        "SHIVAJI_STADIUM": (1225, 1045),
+        "SHIVAJI_STADIUM": (1195, 1152),
         "RAJIV_CHOWK": (1280, 1085),
         "MANDI_HOUSE": (1410, 1085),
         "DELHI_GATE": (1410, 965),
@@ -157,20 +158,19 @@ def _build_dataset():
     }
 
     # =========================================================================
-    # 1. LINE 1: RED LINE (Rithala -> Shaheed Sthal) [29 Operational]
+    # 1. LINE 1: RED LINE (Rithala -> Shaheed Sthal) [Operational + Ph-IV U/C]
+    # Aligned with Aug 2026 PDF: Rithala -> Rohini -> Madhuban Chowk (Red) -> Kohat Enclave
     # =========================================================================
-    red_op_west_pts = _lerp_pts(POS["RITHALA"], POS["PITAMPURA"], 2)  # Rohini West, Rohini East
     red_op_mid_pts = _lerp_pts(POS["NETAJI_SUBHASH_PLACE"], POS["INDERLOK"], 2)  # Keshav Puram, Kanhaiya Nagar
     red_op_old_pts = _lerp_pts(POS["INDERLOK"], POS["PULBANGASH"], 2)  # Shastri Nagar, Pratap Nagar
     red_op_east1_pts = _lerp_pts(POS["KASHMERE_GATE"], POS["WELCOME"], 2)  # Shastri Park, Seelampur
     red_op_east2_pts = _lerp_pts(POS["WELCOME"], POS["SHAHEED_STHAL"], 11)  # Shahdara .. Hindon River
 
     red_op_specs = [
-        ("RITHALA", "Rithala", *POS["RITHALA"], 28.7207, 77.1071, False, "SW"),
-        ("ROHINI_WEST", "Rohini West", *red_op_west_pts[0], 28.7147, 77.1147, False, "NE"),
-        ("ROHINI_EAST", "Rohini East", *red_op_west_pts[1], 28.7076, 77.1257, False, "SW"),
-        ("PITAMPURA", "Pitampura", *POS["PITAMPURA"], 28.7032, 77.1322, False, "S"),
-        ("KOHAT_ENCLAVE", "Kohat Enclave", 865, 705, 28.6980, 77.1404, False, "NE"),
+        ("RITHALA", "Rithala", *POS["RITHALA"], 28.7207, 77.1071, False, "NE"),
+        ("ROHINI", "Rohini", *POS["ROHINI"], 28.7110, 77.1200, False, "SW"),
+        ("MADHUBAN_CHOWK_RED", "Madhuban Chowk", *POS["MADHUBAN_CHOWK_RED"], 28.7032, 77.1322, False, "E"),
+        ("KOHAT_ENCLAVE", "Kohat Enclave", 856, 695, 28.6980, 77.1404, False, "NE"),
         ("NETAJI_SUBHASH_PLACE", "Netaji Subhash Place", *POS["NETAJI_SUBHASH_PLACE"], 28.6956, 77.1526, True, "SW"),
         ("KESHAV_PURAM", "Keshav Puram", *red_op_mid_pts[0], 28.6889, 77.1616, False, "NE"),
         ("KANHAIYA_NAGAR", "Kanhaiya Nagar", *red_op_mid_pts[1], 28.6826, 77.1646, False, "SW"),
@@ -199,42 +199,36 @@ def _build_dataset():
     for idx, (sid, name, mx, my, lat, lon, inter, lp) in enumerate(red_op_specs):
         add(_st(sid, name, "Red Line", "RED", mx, my, lat, lon, inter, False, lp))
 
-    # Red Line Ph-IV Extension: Rithala -> Nathupur [21 Under Construction]
-    # Curve north-west then north then east to Narela / Kundli / Nathupur
+    # Red Line Ph-IV Extension: Rithala -> Nathupur [21 Under Construction per Aug 2026 PDF]
     red_uc_names = [
         ("ROHINI_SEC_25", "Rohini Sector-25", "W"),
         ("ROHINI_SEC_26", "Rohini Sector-26", "E"),
         ("ROHINI_SEC_31", "Rohini Sector-31", "W"),
-        ("ROHINI_SEC_32", "Rohini Sector-32", "E"),
-        ("ROHINI_SEC_36", "Rohini Sector-36", "W"),
-        ("BARWALA", "Barwala", "E"),
+        ("ROHINI_SEC_28", "Rohini Sector-28", "W"),
+        ("ROHINI_SEC_29_30", "Rohini Sector-29, 30", "E"),
         ("ROHINI_SEC_35", "Rohini Sector-35", "W"),
-        ("ROHINI_SEC_34", "Rohini Sector-34", "E"),
-        ("BAWANA_IND_AREA_3_4", "Bawana Ind. Area-1 Sec 3-4", "W"),
-        ("BAWANA_IND_AREA_1_2", "Bawana Ind. Area-1 Sec 1-2", "E"),
-        ("BAWANA_JJ_COLONY", "Bawana JJ Colony", "W"),
-        ("SANOTH", "Sanoth", "E"),
-        ("NEW_SANOTH", "New Sanoth", "W"),
-        ("DEPOT_STATION_NARELA", "Depot Station (Narela)", "E"),
-        ("BHORGARH_VILLAGE", "Bhorgarh Village", "W"),
-        ("ANAJ_MANDI_NARELA", "Anaj Mandi Narela", "E"),
-        ("NARELA_DDA_SPORTS_COMPLEX", "Narela DDA Sports Complex", "W"),
-        ("NARELA", "Narela", "E"),
-        ("NARELA_SEC_5", "Narela Sector-5", "W"),
-        ("KUNDLI", "Kundli", "N"),
+        ("BARWALA", "Barwala", "E"),
+        ("ROHINI_SEC_34", "Rohini Sector-34", "W"),
+        ("BAWANA_IND_AREA_1_2", "Bawana Ind. Area-I Sector-1, 2", "W"),
+        ("BAWANA_IND_AREA_3_4", "Bawana Ind. Area-I Sector-3, 4", "E"),
+        ("NARELA_SEC_G8", "Narela Sector G-8", "W"),
+        ("NARELA_SEC_G7", "Narela Sector G-7", "E"),
+        ("NARELA_SEC_G6", "Narela Sector G-6", "W"),
+        ("NARELA_DEPOT", "Narela Depot", "E"),
+        ("NARELA_ANAJ_MANDI", "Narela Anaj Mandi", "W"),
+        ("NARELA_SEC_A7", "Narela Sector A-7", "E"),
+        ("NARELA_SEC_A1", "Narela Sector A-1", "W"),
+        ("NARELA_SEC_A4", "Narela Sector A-4", "E"),
+        ("NARELA_SEC_A5", "Narela Sector A-5", "E"),
+        ("KUNDLI", "Kundli", "W"),
         ("NATHUPUR", "Nathupur", "E"),
     ]
-    red_uc_p1 = _lerp_pts((620, 560), (540, 390), 7)
-    red_uc_p2 = _lerp_pts((540, 390), (630, 210), 7)
-    red_uc_p3 = _lerp_pts((630, 210), (850, 120), 6)
-    red_uc_coords = red_uc_p1 + [(540, 390)] + red_uc_p2 + [(630, 210)] + red_uc_p3 + [(850, 120)]
-    # Ensure exact 21 points
     red_uc_coords = (
-        _lerp_pts((595, 560), (455, 365), 6)
+        _lerp_pts((595, 560), (455, 365), 7)
         + [(455, 365)]
         + _lerp_pts((455, 365), (565, 175), 6)
         + [(565, 175)]
-        + _lerp_pts((565, 175), (865, 95), 6)
+        + _lerp_pts((565, 175), (865, 95), 5)
         + [(865, 95)]
     )
     for (sid, name, lp), (mx, my) in zip(red_uc_names, red_uc_coords):
@@ -316,7 +310,7 @@ def _build_dataset():
         ("DWARKA_SEC_12", "Dwarka Sector 12", *blue_dw[4], 28.5923, 77.0405, False, "W"),
         ("DWARKA_SEC_13", "Dwarka Sector 13", *blue_dw[5], 28.5975, 77.0337, False, "E"),
         ("DWARKA_SEC_14", "Dwarka Sector 14", *blue_dw[6], 28.6022, 77.0259, False, "W"),
-        ("DWARKA", "Dwarka", *POS["DWARKA"], 28.6156, 77.0220, True, "N"),
+        ("DWARKA", "Dwarka - Kakrola", *POS["DWARKA"], 28.6156, 77.0220, True, "N"),
         ("DWARKA_MOR", "Dwarka Mor", *blue_w1[0], 28.6193, 77.0332, False, "S"),
         ("NAWADA", "Nawada", *blue_w1[1], 28.6203, 77.0451, False, "N"),
         ("UTTAM_NAGAR_WEST", "Uttam Nagar West", *blue_w1[2], 28.6219, 77.0558, False, "S"),
@@ -344,7 +338,7 @@ def _build_dataset():
         ("YAMUNA_BANK", "Yamuna Bank", *POS["YAMUNA_BANK"], 28.6233, 77.2679, True, "NE"),
         ("AKSHARDHAM", "Akshardham", *blue_n1[0], 28.6181, 77.2794, False, "SW"),
         ("MAYUR_VIHAR_I", "Mayur Vihar-I", *POS["MAYUR_VIHAR_I"], 28.6046, 77.2893, True, "NE"),
-        ("MAYUR_VIHAR_EXTN", "Mayur Vihar Extension", 1775, 1270, 28.5942, 77.2946, False, "SW"),
+        ("MAYUR_VIHAR_EXTN", "Mayur Vihar Extension (Shree Ram Mandir)", 1775, 1270, 28.5942, 77.2946, False, "SW"),
         ("NEW_ASHOK_NAGAR", "New Ashok Nagar", *POS["NEW_ASHOK_NAGAR"], 28.5890, 77.3020, True, "SW"),
         ("NOIDA_SEC_15", "Noida Sector 15", *blue_n2[0], 28.5850, 77.3113, False, "NE"),
         ("NOIDA_SEC_16", "Noida Sector 16", *blue_n2[1], 28.5786, 77.3174, False, "SW"),
@@ -381,8 +375,7 @@ def _build_dataset():
     # 4. LINE 5: GREEN LINE (Brigadier Hoshiar Singh <-> Inderlok / Kirti Nagar)
     # =========================================================================
     gr_w = _lerp_pts(POS["BRIGADIER_HOSHIAR_SINGH"], POS["PEERAGARHI"], 12)  # Bahadurgarh City .. Udyog Nagar
-    gr_e = _lerp_pts(POS["PEERAGARHI"], POS["PUNJABI_BAGH"], 3)  # Paschim Vihar West, East, Madipur, Shivaji Park -> wait 4 stations!
-    gr_e = _lerp_pts(POS["PEERAGARHI"], POS["PUNJABI_BAGH"], 4)
+    gr_e = _lerp_pts(POS["PEERAGARHI"], POS["PUNJABI_BAGH_WEST"], 4)  # Paschim Vihar West, East, Madipur, Shivaji Park
     green_specs = [
         ("BRIGADIER_HOSHIAR_SINGH", "Brigadier Hoshiar Singh", *POS["BRIGADIER_HOSHIAR_SINGH"], 28.6873, 76.9208, False, "S"),
         ("BAHADURGARH_CITY", "Bahadurgarh City", *gr_w[0], 28.6908, 76.9355, False, "N"),
@@ -402,7 +395,8 @@ def _build_dataset():
         ("PASCHIM_VIHAR_EAST", "Paschim Vihar East", *gr_e[1], 28.6774, 77.1126, False, "S"),
         ("MADIPUR", "Madipur", *gr_e[2], 28.6765, 77.1194, False, "N"),
         ("SHIVAJI_PARK", "Shivaji Park", *gr_e[3], 28.6750, 77.1303, False, "S"),
-        ("PUNJABI_BAGH", "Punjabi Bagh", *POS["PUNJABI_BAGH"], 28.6731, 77.1459, True, "S"),
+        ("PUNJABI_BAGH_WEST", "Punjabi Bagh West", *POS["PUNJABI_BAGH_WEST"], 28.6746, 77.1436, True, "NW"),
+        ("PUNJABI_BAGH", "Punjabi Bagh", *POS["PUNJABI_BAGH"], 28.6731, 77.1459, False, "S"),
         ("ASHOK_PARK_MAIN", "Ashok Park Main", *POS["ASHOK_PARK_MAIN"], 28.6716, 77.1553, True, "S"),
         ("SATGURU_RAM_SINGH_MARG", "Satguru Ram Singh Marg", 985, 1002, 28.6623, 77.1573, False, "E"),
         ("KIRTI_NAGAR", "Kirti Nagar", *POS["KIRTI_NAGAR"], 28.6558, 77.1511, True, "SE"),
@@ -411,22 +405,21 @@ def _build_dataset():
     for sid, name, mx, my, lat, lon, inter, lp in green_specs:
         add(_st(sid, name, "Green Line", "GREEN", mx, my, lat, lon, inter, False, lp))
 
-    # Green Line Ph-IV Under Construction: Inderlok -> Indraprastha [8 new stations]
-    gr_uc1 = _lerp_pts(POS["INDERLOK"], POS["NABI_KARIM"], 3)  # Daya Basti, Sarai Rohilla, Ajmal Khan Park
-    gr_uc2 = _lerp_pts(POS["NEW_DELHI"], POS["INDRAPRASTHA"], 3)  # LNJP Hospital, Delhi Gate? Wait: Delhi Gate is at (1410, 965)!
+    # Green Line Ph-IV Under Construction: Inderlok -> Indraprastha [10 stations per Aug 2026 PDF]
+    gr_uc1 = _lerp_pts(POS["INDERLOK"], (1162, 982), 3)  # Daya Basti, Sarai Rohilla, Ajmal Khan Park
     green_uc_specs = [
         ("DAYA_BASTI", "Daya Basti", *gr_uc1[0], 28.665, 77.175, False, "SW"),
         ("SARAI_ROHILLA", "Sarai Rohilla", *gr_uc1[1], 28.660, 77.185, False, "NE"),
         ("AJMAL_KHAN_PARK", "Ajmal Khan Park", *gr_uc1[2], 28.654, 77.198, False, "SW"),
-        ("NABI_KARIM", "Nabi Karim", *POS["NABI_KARIM"], 28.649, 77.211, True, "NW"),
-        ("LNJP_HOSPITAL", "LNJP Hospital", 1345, 965, 28.638, 77.235, False, "S"),
+        ("JHANDEWALAN_MANDIR", "Jhandewalan Mandir", 1162, 982, 28.647, 77.204, False, "SW"),
+        ("NABI_KARIM", "Nabi Karim", *POS["NABI_KARIM"], 28.649, 77.211, True, "S"),
         ("DELHI_GATE", "Delhi Gate", *POS["DELHI_GATE"], 28.638, 77.241, True, "NE"),
-        ("INDIRA_GANDHI_STADIUM", "Indira Gandhi Stadium", 1475, 1020, 28.628, 77.248, False, "NE"),
+        ("DELHI_SACHIVALAYA_IG_STADIUM", "Delhi Sachivalaya - I.G. Stadium", 1475, 1020, 28.628, 77.248, False, "NE"),
     ]
     for sid, name, mx, my, lat, lon, inter, lp in green_uc_specs:
-        # Note: Delhi Gate is operational on Violet Line
         is_uc = sid != "DELHI_GATE"
         add(_st(sid, name, "Green Line", "GREEN", mx, my, lat, lon, inter, is_uc, lp))
+    add(_st("NEW_DELHI", "New Delhi", "Green Line", "GREEN", *POS["NEW_DELHI"], 28.6415, 77.2215, True, False, "NE"))
 
     # =========================================================================
     # 5. LINE 6: VIOLET LINE (Kashmere Gate -> Raja Nahar Singh) [34 Op]
@@ -537,9 +530,9 @@ def _build_dataset():
         ("YAMUNA_VIHAR", "Yamuna Vihar", *pk_ring1[0], 28.7031, 77.2720, False, "SW", False),
         ("BHAJANPURA", "Bhajanpura", *pk_ring1[1], 28.7064, 77.2584, False, "N", False),
         ("KHAJURI_KHAS", "Khajuri Khas", *pk_ring1[2], 28.7119, 77.2465, False, "S", False),
-        ("SONIA_VIHAR", "Sonia Vihar", *pk_ring1[3], 28.7200, 77.2350, False, "N", True),
+        ("SONIA_VIHAR", "Nanaksar - Sonia Vihar", *pk_ring1[3], 28.7200, 77.2350, False, "N", True),
         ("SOORGHAT", "Soorghat", 1515, 535, 28.7250, 77.2210, False, "N", False),
-        ("JAGATPUR_VILLAGE", "Jagatpur Village", *pk_ring2[0], 28.7310, 77.2090, False, "S", False),
+        ("JAGATPUR_VILLAGE", "Jagatpur - Wazirabad", *pk_ring2[0], 28.7310, 77.2090, False, "S", False),
         ("JHARODA_MAJRA", "Jharoda Majra", *pk_ring2[1], 28.7340, 77.1970, False, "N", False),
         ("BURARI", "Burari", *pk_ring2[2], 28.7310, 77.1880, False, "S", False),
     ]
@@ -554,21 +547,23 @@ def _build_dataset():
     mg_s2 = _lerp_pts(POS["CHIRAG_DELHI"], POS["HAUZ_KHAS"], 1)  # Panchsheel Park
     mg_sw1 = _lerp_pts(POS["HAUZ_KHAS"], POS["TERMINAL_1_IGI_AIRPORT"], 5)  # IIT .. Shankar Vihar
     mg_sw2 = _lerp_pts(POS["TERMINAL_1_IGI_AIRPORT"], POS["JANAKPURI_WEST"], 4)  # Sadar Bazar Cantt .. Dabri Mor
-    # West Gap (Under Construction): Krishna Park Extn -> Peeragarhi -> Deepali Chowk
+    # West Gap (Under Construction): Krishna Park Extn -> Peeragarhi -> Mangol Puri -> Pushpanjali -> Deepali Chowk
     mg_uc_w1 = _lerp_pts(POS["KRISHNA_PARK_EXTN"], POS["PEERAGARHI"], 2)  # Keshopur, Paschim Vihar
-    mg_uc_w2 = _lerp_pts(POS["PEERAGARHI"], POS["DEEPALI_CHOWK"], 1)  # Pushpanjali
-    # North Operational: Deepali Chowk -> Madhuban Chowk -> Haiderpur Badli Mor -> Majlis Park
-    mg_n1 = _lerp_pts(POS["MADHUBAN_CHOWK"], POS["HAIDERPUR_BADLI_MOR"], 2)  # Uttar Pitampura, Haiderpur Village
+    mg_uc_w2 = _lerp_pts(POS["PEERAGARHI"], POS["DEEPALI_CHOWK"], 3)  # Mangol Puri, Mangolpur Kalan, Pushpanjali
+    # North Operational: Deepali Chowk -> Madhuban Chowk (Magenta) -> Haiderpur Badli Mor -> Majlis Park
+    mg_n1 = _lerp_pts(POS["MADHUBAN_CHOWK"], POS["HAIDERPUR_BADLI_MOR"], 2)  # Uttari Pitampura, Haiderpur Village
     mg_n2 = _lerp_pts(POS["HAIDERPUR_BADLI_MOR"], POS["MAJLIS_PARK"], 1)  # Bhalaswa
     # North-Central Under Construction: Azadpur -> Pulbangash -> Nabi Karim -> RK Ashram Marg
-    mg_uc_c1 = _lerp_pts(POS["AZADPUR"], POS["PULBANGASH"], 3)  # Ashok Vihar, Derawal Nagar, Ghanta Ghar
-    mg_uc_c2 = _lerp_pts(POS["PULBANGASH"], POS["NABI_KARIM"], 1)  # Sadar Bazar
-    # Central Vista Ph-V(A): Central Secretariat -> curve east -> Indraprastha
-    mg_cv = [
-        (1345, 1195),  # Kartavya Bhawan
-        (1405, 1195),  # India Gate
-        (1465, 1185),  # War Memorial - High Court
-        (1505, 1145),  # Baroda House
+    mg_uc_c1 = _lerp_pts(POS["AZADPUR"], POS["PULBANGASH"], 3)  # Ashok Vihar, Nanak Piao-Derawal Nagar, Ghanta Ghar
+    mg_uc_c2 = _lerp_pts(POS["PULBANGASH"], POS["NABI_KARIM"], 1)  # Sadar Bazar Metro Station
+    # Central Vista Ph-V(A): Shivaji Stadium -> Central Secretariat -> Bharat Mandapam -> Indraprastha
+    mg_cv_pre = _lerp_pts(POS["SHIVAJI_STADIUM"], POS["CENTRAL_SECRETARIAT"], 2)  # Yuge Yugeen Bharat, Seva Teerth
+    mg_cv_post = [
+        (1325, 1205),  # CCS Building
+        (1375, 1185),  # War Memorial - High Court
+        (1425, 1165),  # India Gate
+        (1472, 1138),  # Baroda House
+        (1505, 1112),  # Bharat Mandapam
     ]
 
     magenta_specs = [
@@ -597,23 +592,28 @@ def _build_dataset():
         # Under Construction West Gap
         ("KESHOPUR", "Keshopur", *mg_uc_w1[0], 28.645, 77.080, False, "W", True),
         ("PASCHIM_VIHAR", "Paschim Vihar", *mg_uc_w1[1], 28.663, 77.088, False, "W", True),
-        ("PUSHPANJALI", "Pushpanjali", *mg_uc_w2[0], 28.693, 77.101, False, "NW", True),
+        ("MANGOL_PURI", "Mangol Puri Metro Station", *mg_uc_w2[0], 28.686, 77.101, False, "NW", True),
+        ("MANGOLPUR_KALAN_WEST_ENCLAVE", "Mangolpur Kalan - West Enclave", *mg_uc_w2[1], 28.691, 77.108, False, "E", True),
+        ("PUSHPANJALI", "Pushpanjali", *mg_uc_w2[2], 28.696, 77.113, False, "W", True),
         # Operational North Arc
-        ("DEEPALI_CHOWK", "Deepali Chowk", *POS["DEEPALI_CHOWK"], 28.702, 77.118, False, "NW", False),
-        ("MADHUBAN_CHOWK", "Madhuban Chowk", *POS["MADHUBAN_CHOWK"], 28.704, 77.132, False, "N", False),
-        ("UTTAR_PITAMPURA", "Uttar Pitampura - Prashant Vihar", *mg_n1[0], 28.713, 77.141, False, "NW", False),
+        ("DEEPALI_CHOWK", "Deepali Chowk", *POS["DEEPALI_CHOWK"], 28.702, 77.118, False, "W", False),
+        ("MADHUBAN_CHOWK", "Madhuban Chowk", *POS["MADHUBAN_CHOWK"], 28.7042, 77.1320, False, "NW", False),
+        ("UTTAR_PITAMPURA", "Uttari Pitampura - Prashant Vihar", *mg_n1[0], 28.713, 77.141, False, "SE", False),
         ("HAIDERPUR_VILLAGE", "Haiderpur Village", *mg_n1[1], 28.724, 77.147, False, "NW", False),
         ("BHALASWA", "Bhalaswa", *mg_n2[0], 28.732, 77.167, False, "N", False),
         # Under Construction North-Central
         ("ASHOK_VIHAR", "Ashok Vihar", *mg_uc_c1[0], 28.691, 77.185, False, "E", True),
-        ("DERAWAL_NAGAR", "Derawal Nagar", *mg_uc_c1[1], 28.681, 77.193, False, "W", True),
+        ("DERAWAL_NAGAR", "Nanak Piao - Derawal Nagar", *mg_uc_c1[1], 28.681, 77.193, False, "W", True),
         ("GHANTA_GHAR", "Ghanta Ghar", *mg_uc_c1[2], 28.673, 77.200, False, "E", True),
-        ("SADAR_BAZAR", "Sadar Bazar", *mg_uc_c2[0], 28.658, 77.210, False, "W", True),
+        ("SADAR_BAZAR", "Sadar Bazar Metro Station", *mg_uc_c2[0], 28.658, 77.210, False, "W", True),
         # Central Vista Ph-V(A)
-        ("KARTAVYA_BHAWAN", "Kartavya Bhawan", *mg_cv[0], 28.613, 77.220, False, "S", True),
-        ("INDIA_GATE", "India Gate", *mg_cv[1], 28.6129, 77.2295, False, "N", True),
-        ("WAR_MEMORIAL_HIGH_COURT", "War Memorial - High Court", *mg_cv[2], 28.615, 77.236, False, "S", True),
-        ("BARODA_HOUSE", "Baroda House", *mg_cv[3], 28.618, 77.243, False, "N", True),
+        ("YUGE_YUGEEN_BHARAT", "Yuge Yugeen Bharat", *mg_cv_pre[0], 28.617, 77.209, False, "S", True),
+        ("SEVA_TEERTH", "Seva Teerth", *mg_cv_pre[1], 28.615, 77.210, False, "N", True),
+        ("CCS_BUILDING", "CCS Building", *mg_cv_post[0], 28.614, 77.218, False, "S", True),
+        ("WAR_MEMORIAL_HIGH_COURT", "War Memorial - High Court", *mg_cv_post[1], 28.615, 77.231, False, "E", True),
+        ("INDIA_GATE", "India Gate", *mg_cv_post[2], 28.6129, 77.2295, False, "N", True),
+        ("BARODA_HOUSE", "Baroda House", *mg_cv_post[3], 28.618, 77.241, False, "W", True),
+        ("BHARAT_MANDAPAM", "Bharat Mandapam", *mg_cv_post[4], 28.619, 77.246, False, "E", True),
     ]
     # Note: Kalindi Kunj was placed at mg_se[1] position conceptually, update mg_se[1] coord cleanly
     for i, item in enumerate(magenta_specs):
@@ -665,22 +665,22 @@ def _build_dataset():
     golden_specs = [
         ("MAHIPALPUR", "Mahipalpur", *gld_w[0], 28.544, 77.131, False, "SW"),
         ("VASANT_KUNJ", "Vasant Kunj", *gld_w[1], 28.532, 77.145, False, "NE"),
-        ("KISHANGARH", "Kishangarh", *gld_w[2], 28.520, 77.160, False, "SW"),
+        ("KISHANGARH", "Kishangarh Metro Station", *gld_w[2], 28.520, 77.160, False, "SW"),
         ("CHHATTARPUR_MANDIR", "Chhattarpur Mandir", *gld_m[0], 28.504, 77.180, False, "S"),
         ("IGNOU", "IGNOU", *gld_m[1], 28.501, 77.193, False, "N"),
         ("NEB_SARAI", "Neb Sarai", *gld_m[2], 28.504, 77.205, False, "S"),
         ("SAKET_G_BLOCK", "Saket G Block", *POS["SAKET_G_BLOCK"], 28.523, 77.217, True, "S"),
         ("AMBEDKAR_NAGAR", "Ambedkar Nagar", *gld_e[0], 28.518, 77.232, False, "N"),
-        ("KHANPUR", "Khanpur", *gld_e[1], 28.513, 77.241, False, "S"),
-        ("SANGAM_VIHAR", "Sangam Vihar", *gld_e[2], 28.508, 77.253, False, "N"),
-        ("MAA_ANANDMAYEE_MARG", "Maa Anandmayee Marg", *gld_e[3], 28.504, 77.268, False, "S"),
+        ("KHANPUR", "Khanpur - Vayusenabad", *gld_e[1], 28.513, 77.241, False, "S"),
+        ("SANGAM_VIHAR", "Sangam Vihar - Tigri", *gld_e[2], 28.508, 77.253, False, "N"),
+        ("MAA_ANANDMAYEE_MARG", "Anandmayee Marg Jn.", *gld_e[3], 28.504, 77.268, False, "S"),
         ("TUGHLAKABAD_RAILWAY_COLONY", "Tughlakabad Railway Colony", *gld_e[4], 28.502, 77.285, False, "N"),
         ("SARITA_VIHAR_DEPOT", "Sarita Vihar Depot", *gld_ext[0], 28.520, 77.298, False, "SE"),
         ("MADANPUR_KHADAR", "Madanpur Khadar", *gld_ext[1], 28.533, 77.305, False, "NW"),
         ("ANDREWS_GANJ", "Andrews Ganj", *gld_b1[0], 28.560, 77.231, False, "W"),
-        ("GK_1", "Greater Kailash-1", *gld_b1[1], 28.549, 77.230, False, "E"),
+        ("GK_1", "G.K.-1", *gld_b1[1], 28.549, 77.230, False, "E"),
         ("PUSHPA_BHAWAN", "Pushpa Bhawan", *gld_b2[0], 28.533, 77.224, False, "E"),
-        ("SAKET_COURT", "Saket District Court", *gld_b2[1], 28.528, 77.220, False, "W"),
+        ("SAKET_COURT", "Saket District Center", *gld_b2[1], 28.528, 77.220, False, "W"),
         ("PUSHP_VIHAR", "Pushp Vihar", *gld_b2[2], 28.525, 77.218, False, "E"),
     ]
     for sid, name, mx, my, lat, lon, inter, lp in golden_specs:
@@ -751,6 +751,8 @@ def _build_dataset():
     ]
     for sid, name, mx, my, lat, lon, inter, lp in namo_specs:
         add(_st(sid, name, "Namo Bharat", "NAMO_BHARAT", mx, my, lat, lon, inter, False, lp))
+    # Namo Bharat U/C southern extension to Jangpura
+    add(_st("JANGPURA_RRTS", "Jangpura (Namo Bharat)", "Namo Bharat", "NAMO_BHARAT", 1555, 1395, 28.583, 77.243, False, True, "S"))
 
     # Meerut Stretch (shared Namo Bharat & Meerut Metro + Meerut Metro local stops)
     mm_pts = _lerp_pts((2355, 420), (2550, 95), 10)  # Partapur .. Meerut North (10 intermediate between Meerut South and Modipuram)
@@ -802,7 +804,7 @@ def _build_dataset():
     # 1. Red Line Operational
     add_chain(
         [
-            "RITHALA", "ROHINI_WEST", "ROHINI_EAST", "PITAMPURA", "KOHAT_ENCLAVE",
+            "RITHALA", "ROHINI", "MADHUBAN_CHOWK_RED", "KOHAT_ENCLAVE",
             "NETAJI_SUBHASH_PLACE", "KESHAV_PURAM", "KANHAIYA_NAGAR", "INDERLOK",
             "SHASTRI_NAGAR", "PRATAP_NAGAR", "PULBANGASH", "TIS_HAZARI", "KASHMERE_GATE",
             "SHASTRI_PARK", "SEELAMPUR", "WELCOME", "SHAHDARA", "MANSAROVAR_PARK",
@@ -895,7 +897,7 @@ def _build_dataset():
             "RAJDHANI_PARK", "NANGLOI_RAILWAY_STATION", "NANGLOI",
             "MAHARAJA_SURAJMAL_STADIUM", "UDYOG_NAGAR", "PEERAGARHI",
             "PASCHIM_VIHAR_WEST", "PASCHIM_VIHAR_EAST", "MADIPUR", "SHIVAJI_PARK",
-            "PUNJABI_BAGH", "ASHOK_PARK_MAIN", "INDERLOK",
+            "PUNJABI_BAGH_WEST", "PUNJABI_BAGH", "ASHOK_PARK_MAIN", "INDERLOK",
         ],
         "Green Line",
         default_time=2.1,
@@ -909,8 +911,8 @@ def _build_dataset():
     )
     add_chain(
         [
-            "INDERLOK", "DAYA_BASTI", "SARAI_ROHILLA", "AJMAL_KHAN_PARK", "NABI_KARIM",
-            "NEW_DELHI", "LNJP_HOSPITAL", "DELHI_GATE", "INDIRA_GANDHI_STADIUM", "INDRAPRASTHA",
+            "INDERLOK", "DAYA_BASTI", "SARAI_ROHILLA", "AJMAL_KHAN_PARK", "JHANDEWALAN_MANDIR",
+            "NABI_KARIM", "NEW_DELHI", "DELHI_GATE", "DELHI_SACHIVALAYA_IG_STADIUM", "INDRAPRASTHA",
         ],
         "Green Line",
         default_time=2.0,
@@ -991,7 +993,10 @@ def _build_dataset():
         default_dist=1.5,
     )
     add_chain(
-        ["KRISHNA_PARK_EXTN", "KESHOPUR", "PASCHIM_VIHAR", "PEERAGARHI", "PUSHPANJALI", "DEEPALI_CHOWK"],
+        [
+            "KRISHNA_PARK_EXTN", "KESHOPUR", "PASCHIM_VIHAR", "PEERAGARHI",
+            "MANGOL_PURI", "MANGOLPUR_KALAN_WEST_ENCLAVE", "PUSHPANJALI", "DEEPALI_CHOWK",
+        ],
         "Magenta Line",
         default_time=2.2,
         default_dist=1.5,
@@ -1018,9 +1023,9 @@ def _build_dataset():
     )
     add_chain(
         [
-            "RK_ASHRAM_MARG", "SHIVAJI_STADIUM", "CENTRAL_SECRETARIAT",
-            "KARTAVYA_BHAWAN", "INDIA_GATE", "WAR_MEMORIAL_HIGH_COURT",
-            "BARODA_HOUSE", "INDRAPRASTHA",
+            "RK_ASHRAM_MARG", "SHIVAJI_STADIUM", "YUGE_YUGEEN_BHARAT", "SEVA_TEERTH",
+            "CENTRAL_SECRETARIAT", "CCS_BUILDING", "WAR_MEMORIAL_HIGH_COURT",
+            "INDIA_GATE", "BARODA_HOUSE", "BHARAT_MANDAPAM", "INDRAPRASTHA",
         ],
         "Magenta Line",
         default_time=2.0,
@@ -1130,6 +1135,7 @@ def _build_dataset():
         },
     )
     add_chain(["DUHAI", "DUHAI_DEPOT"], "Namo Bharat", default_time=2.5, default_dist=2.0)
+    add_chain(["SARAI_KALE_KHAN", "JANGPURA_RRTS"], "Namo Bharat", default_time=3.5, default_dist=3.8, is_uc=True)
 
     # 15. Meerut Metro
     add_chain(
@@ -1147,9 +1153,8 @@ def _build_dataset():
     walkways = [
         ("DHAULA_KUAN", "DURGABAI_DESHMUKH_SOUTH_CAMPUS"),
         ("NOIDA_SEC_52", "NOIDA_SEC_51"),
-        ("PUNJABI_BAGH", "PUNJABI_BAGH_WEST"),
         ("SARAI_KALE_KHAN", "SARAI_KALE_KHAN_NIZAMUDDIN"),
-    ]  # Madhuban Chowk <-> Pitampura interchange currently unavailable
+    ]  # Madhuban Chowk (Red) <-> Madhuban Chowk (Magenta) interchange unavailable per PDF/DMRC status
     for u, v in walkways:
         raw_segments.append((u, v, "Walkway", 2.0, 0.2, False))
 

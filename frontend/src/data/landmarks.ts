@@ -48,7 +48,10 @@ export const DELHI_NCR_LANDMARKS: LandmarkEntry[] = [
   { stationId: 'RAJENDRA_PLACE', label: 'Old Rajinder Nagar (ORN) & BLK', keywords: ['orn', 'old rajinder nagar', 'blk hospital', 'pusa road'] },
   { stationId: 'DWARKA_MOR', label: 'NSUT Dwarka Sector 3 Link', keywords: ['nsut', 'nsit', 'kakrola'] },
   { stationId: 'SAMAYPUR_BADLI', label: 'DTU Rohini Link', keywords: ['dtu', 'dce', 'shahbad daulatpur'] },
-  { stationId: 'ROHINI_WEST', label: 'Adventure Island & Metro Walk (Rithala Link)', keywords: ['unity one', 'crowne plaza rohini'] },
+  { stationId: 'MAYUR_VIHAR_EXTN', label: 'Shree Ram Mandir Mayur Vihar', keywords: ['shree ram mandir mayur vihar', 'ram mandir mayur vihar'] },
+  { stationId: 'BHARAT_MANDAPAM', label: 'Bharat Mandapam & ITPO (Ph-V)', keywords: ['itpo', 'pragati maidan'] },
+  { stationId: 'MADHUBAN_CHOWK_RED', label: 'Pitampura (Red Line) & Madhuban Chowk', keywords: ['pitampura', 'madhuban chowk red'] },
+  { stationId: 'ROHINI', label: 'Dr. Baba Saheb Ambedkar Hospital & Unity One', keywords: ['rohini east', 'rohini west', 'dr baba saheb ambedkar hospital', 'bsa hospital', 'unity one', 'crowne plaza rohini'] },
   { stationId: 'RITHALA', label: 'Adventure Island & Metro Walk Mall', keywords: ['adventure island', 'metro walk', 'rohini sector 10'] },
   { stationId: 'PARI_CHOWK', label: 'Greater Noida & Grand Venice Mall', keywords: ['grand venice', 'sharda', 'galgotias', 'knowledge park'] },
 ];

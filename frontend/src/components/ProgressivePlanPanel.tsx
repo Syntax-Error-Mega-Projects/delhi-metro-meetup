@@ -506,77 +506,89 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
             >
               <div
                 onClick={() => setExpandedFriend(isExpanded ? null : it.friend_index)}
-                className="p-2.5 flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/50"
+                className="p-3 space-y-2 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/50"
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className="w-6 h-6 rounded-full text-white font-bold text-[11px] flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: color }}
-                  >
-                    {it.friend_name.charAt(0).toUpperCase()}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5 flex-wrap">
-                      <span>{it.friend_name}</span>
+                {/* Row 1: Member Avatar + Name + Badge + Actions */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <span
+                      className="w-7 h-7 rounded-full text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-sm"
+                      style={{ backgroundColor: color }}
+                    >
+                      {it.friend_name.charAt(0).toUpperCase()}
+                    </span>
+                    <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[13px] font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
+                        {it.friend_name}
+                      </span>
                       {it.detour_min === 0 ? (
-                        <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.5 rounded-full font-bold inline-flex items-center gap-0.5">
+                        <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.5 rounded-full font-bold inline-flex items-center gap-0.5 shrink-0">
                           <CheckCircle2 className="w-2.5 h-2.5" /> Direct
                         </span>
                       ) : (
-                        <span className="text-[10px] bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 px-1.5 py-0.5 rounded-full font-semibold">
-                          +{it.detour_min.toFixed(0)}m
+                        <span className="text-[10px] bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 px-1.5 py-0.5 rounded-full font-semibold shrink-0">
+                          +{it.detour_min.toFixed(0)}m detour
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug flex flex-wrap items-center gap-x-1 mt-0.5">
-                      <MapPin className="w-3 h-3 shrink-0" />
-                      <span>{it.origin_station_name}</span>
-                      <span>→ joins at</span>
-                      <strong className="text-slate-700 dark:text-slate-200">{it.join_station_name}</strong>
-                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onFocusFriend(isFocused ? null : it.friend_index);
+                      }}
+                      title={isFocused ? 'Show all routes' : 'Highlight only this route on map'}
+                      className={`p-1.5 rounded-lg transition-colors ${
+                        isFocused
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-400'
+                      }`}
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                    </button>
+
+                    <span className="text-slate-400 p-0.5">
+                      {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <div className="text-right">
-                    <div className="text-xs font-extrabold text-indigo-700 dark:text-indigo-400">
+                {/* Row 2: Full-Width Origin -> Join Hub Route Line */}
+                <div className="text-[11.5px] text-slate-600 dark:text-slate-300 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-0.5">
+                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    {it.origin_station_name}
+                  </span>
+                  <span className="text-slate-400">→</span>
+                  <span className="text-slate-500 dark:text-slate-400">joins at</span>
+                  <strong className="text-slate-900 dark:text-slate-100">{it.join_station_name}</strong>
+                </div>
+
+                {/* Row 3: Organized Timing, Ride Duration & Official Fare Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2.5 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-100 dark:border-slate-800 text-[11px]">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-extrabold text-indigo-700 dark:text-indigo-400">
                       {bufMin > 0 ? 'Leave home ' : 'Leave '}
                       {formatClockOffset(startTime, it.recommended_leave_at_min)}
-                    </div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-end gap-1">
-                      {bufMin > 0 && (
-                        <span>Board {formatClockOffset(startTime, it.recommended_leave_at_min + bufMin)} •</span>
-                      )}
-                      <span>{Math.round(it.total_ride_time_min)}m</span>
-                      <span>•</span>
-                      <span className="font-bold text-slate-700 dark:text-slate-200">
-                        ₹{fare.offPeakFareInr ?? fare.smartCardFareInr} Card
+                    </span>
+                    {bufMin > 0 && (
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                        • Board {formatClockOffset(startTime, it.recommended_leave_at_min + bufMin)}
                       </span>
-                      <span className="text-slate-400">
-                        (₹{fare.standardFareInr})
-                      </span>
-                    </div>
+                    )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onFocusFriend(isFocused ? null : it.friend_index);
-                    }}
-                    title={isFocused ? 'Show all routes' : 'Highlight only this route on map'}
-                    className={`p-1.5 rounded-lg transition-colors ${
-                      isFocused
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-400'
-                    }`}
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                  </button>
-
-                  <span className="text-slate-400">
-                    {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                  </span>
+                  <div className="flex items-center gap-1.5 text-[10.5px] text-slate-600 dark:text-slate-300">
+                    <span className="font-semibold">{Math.round(it.total_ride_time_min)}m ride</span>
+                    <span className="text-slate-300 dark:text-slate-600">•</span>
+                    <span className="font-extrabold text-emerald-700 dark:text-emerald-400">
+                      ₹{fare.offPeakFareInr ?? fare.smartCardFareInr} Card
+                    </span>
+                    <span className="text-slate-400">(₹{fare.standardFareInr})</span>
+                  </div>
                 </div>
               </div>
 

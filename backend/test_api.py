@@ -51,12 +51,18 @@ def test_get_edges():
 
 def test_madhuban_chowk_no_interchange():
     stations = {s["id"]: s for s in client.get("/api/stations").json()}
+    assert stations["MADHUBAN_CHOWK"]["name"] == "Madhuban Chowk"
+    assert stations["MADHUBAN_CHOWK_RED"]["name"] == "Madhuban Chowk"
     assert stations["MADHUBAN_CHOWK"]["is_interchange"] is False
-    assert stations["PITAMPURA"]["is_interchange"] is False
+    assert stations["MADHUBAN_CHOWK_RED"]["is_interchange"] is False
+    assert stations["PUNJABI_BAGH_WEST"]["is_interchange"] is True
+    assert "MANGOL_PURI" in stations
+    assert "JHANDEWALAN_MANDIR" in stations
+    assert "YUGE_YUGEEN_BHARAT" in stations
     edges = client.get("/api/edges").json()
     for e in edges:
         pair = {e["source_station_id"], e["target_station_id"]}
-        assert pair != {"MADHUBAN_CHOWK", "PITAMPURA"}, "Walkway between Madhuban Chowk and Pitampura should not exist"
+        assert pair != {"MADHUBAN_CHOWK", "MADHUBAN_CHOWK_RED"}, "Walkway/interchange between Red & Magenta Madhuban Chowk should not exist"
 
 
 def test_get_presets():
@@ -177,7 +183,7 @@ def test_analyze_under_construction_auto_enabled():
                 {"name": "Aarav", "origin_station_id": "INDIA_GATE"},
                 {"name": "Meera", "origin_station_id": "SAKET_G_BLOCK"},
             ],
-            "destination_station_id": "NARELA",
+            "destination_station_id": "NARELA_ANAJ_MANDI",
         },
     )
     assert res.status_code == 200

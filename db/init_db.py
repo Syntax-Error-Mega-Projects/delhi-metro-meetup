@@ -107,6 +107,30 @@ def init_database():
 
     conn.commit()
     conn.close()
+
+    # Keep offline/static frontend JSON synchronized with SQLite station & edge dataset
+    frontend_json_path = BASE_DIR.parent / "frontend" / "src" / "data" / "metroData.json"
+    if frontend_json_path.parent.exists():
+        export_payload = {
+            "stations": STATIONS,
+            "edges": [
+                {
+                    "source_station_id": seg[0],
+                    "target_station_id": seg[1],
+                    "line": seg[2],
+                    "travel_time_min": seg[3],
+                    "distance_km": seg[4],
+                    "is_under_construction": bool(len(seg) > 5 and seg[5]),
+                }
+                for seg in RAW_SEGMENTS
+            ],
+        }
+        frontend_json_path.write_text(
+            json.dumps(export_payload, separators=(",", ":"), ensure_ascii=False),
+            encoding="utf-8",
+        )
+        print(f"Exported {len(STATIONS)} stations and {len(RAW_SEGMENTS)} edges to {frontend_json_path}")
+
     print("Database initialization completed successfully.")
 
 
