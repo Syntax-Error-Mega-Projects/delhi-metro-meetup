@@ -17,6 +17,11 @@ import {
   SearchHistoryItem,
   SearchHistoryCreate,
   SearchHistoryCreateResponse,
+  SuggestDestinationsRequest,
+  SuggestedDestinationOption,
+  CreateRoomRequest,
+  LiveMemberStatus,
+  MeetupRoomState,
 } from '../types';
 import {
   analyzeMeetupLocal,
@@ -24,12 +29,15 @@ import {
   getStaticEdges,
   getStaticStations,
   planProgressiveMeetupLocal,
+  suggestDestinationsLocal,
 } from '../utils/localRouting';
 import {
   clearUserHistorySupabase,
+  createMeetupRoomSupabase,
   deleteUserHistoryItemSupabase,
   deleteUserMemberSupabase,
   getMeSupabase,
+  getMeetupRoomSupabase,
   getUserHistorySupabase,
   getUserMembersSupabase,
   hasActiveSupabaseSession,
@@ -37,25 +45,34 @@ import {
   loginSupabase,
   logoutSupabase,
   registerSupabase,
+  removeMeetupRoomMemberSupabase,
   saveUserHistorySupabase,
   saveUserMemberSupabase,
+  subscribeMeetupRoomSupabase,
   SupabaseApiError,
   updateMeSupabase,
+  updateMeetupRoomSupabase,
+  upsertMeetupRoomMemberSupabase,
 } from '../utils/supabaseClient';
 
 import {
   clearUserHistoryLocal,
+  createMeetupRoomLocal,
   deleteUserHistoryItemLocal,
   deleteUserMemberLocal,
   getMeLocal,
+  getMeetupRoomLocal,
   getUserHistoryLocal,
   getUserMembersLocal,
   LocalAuthError,
   loginLocal,
   registerLocal,
+  removeMeetupRoomMemberLocal,
   saveUserHistoryLocal,
   saveUserMemberLocal,
   updateMeLocal,
+  updateMeetupRoomLocal,
+  upsertMeetupRoomMemberLocal,
 } from '../utils/localAuth';
 
 const API_BASE = '/api';
@@ -243,6 +260,22 @@ export async function planProgressiveMeetup(payload: ProgressivePlanRequest): Pr
       return handleResponse(res);
     },
     () => planProgressiveMeetupLocal(payload)
+  );
+}
+
+export async function suggestDestinations(
+  payload: SuggestDestinationsRequest
+): Promise<SuggestedDestinationOption[]> {
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/meetup/suggest-destinations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return handleResponse(res);
+    },
+    () => suggestDestinationsLocal(payload)
   );
 }
 
@@ -467,4 +500,138 @@ export async function deleteSavedMember(memberId: number): Promise<void> {
     },
     () => deleteUserMemberLocal(token, memberId)
   );
+}
+
+const LIVE_CLIENT_ID_KEY = 'metro_live_client_id_v1';
+
+export function getLiveRoomClientId(): string {
+  try {
+    let cid = localStorage.getItem(LIVE_CLIENT_ID_KEY);
+    if (!cid) {
+      cid = `c_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+      localStorage.setItem(LIVE_CLIENT_ID_KEY, cid);
+    }
+    return cid;
+  } catch {
+    return `c_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+export async function createLiveRoom(req: CreateRoomRequest): Promise<MeetupRoomState> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => createMeetupRoomSupabase(req));
+  }
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/rooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req),
+      });
+      return handleResponse<MeetupRoomState>(res);
+    },
+    () => createMeetupRoomLocal(req)
+  );
+}
+
+export async function fetchLiveRoom(roomCode: string): Promise<MeetupRoomState> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => getMeetupRoomSupabase(roomCode));
+  }
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(roomCode)}`);
+      return handleResponse<MeetupRoomState>(res);
+    },
+    () => getMeetupRoomLocal(roomCode)
+  );
+}
+
+export async function updateLiveRoomSettings(
+  roomCode: string,
+  patch: { destination_station_id?: string; start_time?: string; include_under_construction?: boolean }
+): Promise<MeetupRoomState> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => updateMeetupRoomSupabase(roomCode, patch));
+  }
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(roomCode)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      return handleResponse<MeetupRoomState>(res);
+    },
+    () => updateMeetupRoomLocal(roomCode, patch)
+  );
+}
+
+export async function upsertLiveRoomMember(
+  roomCode: string,
+  member: {
+    client_id: string;
+    member_name: string;
+    origin_station_id: string;
+    reach_buffer_min?: number;
+    status?: LiveMemberStatus;
+  }
+): Promise<MeetupRoomState> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => upsertMeetupRoomMemberSupabase(roomCode, member));
+  }
+  return withFallback(
+    async () => {
+      const res = await fetch(`${API_BASE}/rooms/${encodeURIComponent(roomCode)}/member`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(member),
+      });
+      return handleResponse<MeetupRoomState>(res);
+    },
+    () => upsertMeetupRoomMemberLocal(roomCode, member)
+  );
+}
+
+export async function removeLiveRoomMember(roomCode: string, clientId: string): Promise<MeetupRoomState> {
+  if (isSupabaseConfigured()) {
+    return runSupabaseCall(() => removeMeetupRoomMemberSupabase(roomCode, clientId));
+  }
+  return withFallback(
+    async () => {
+      const res = await fetch(
+        `${API_BASE}/rooms/${encodeURIComponent(roomCode)}/member/${encodeURIComponent(clientId)}`,
+        { method: 'DELETE' }
+      );
+      return handleResponse<MeetupRoomState>(res);
+    },
+    () => removeMeetupRoomMemberLocal(roomCode, clientId)
+  );
+}
+
+export function subscribeLiveRoom(roomCode: string, onUpdate: (room: MeetupRoomState) => void): () => void {
+  if (isSupabaseConfigured()) {
+    return subscribeMeetupRoomSupabase(roomCode, onUpdate);
+  }
+  const code = roomCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  let ch: BroadcastChannel | null = null;
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      ch = new BroadcastChannel('metro_live_rooms_channel');
+      ch.onmessage = (e) => {
+        if (e?.data?.roomCode === code) {
+          fetchLiveRoom(code).then(onUpdate).catch(() => {});
+        }
+      };
+    }
+  } catch {
+    // Ignore
+  }
+  const pollId = window.setInterval(() => {
+    fetchLiveRoom(code).then(onUpdate).catch(() => {});
+  }, 5000);
+  return () => {
+    window.clearInterval(pollId);
+    if (ch) ch.close();
+  };
 }

@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 from models import (
     FriendInput,
+    MeetupRoomMember,
+    MeetupRoomState,
     Preset,
     SavedMemberItem,
     SearchHistoryFriend,
@@ -102,6 +104,31 @@ def ensure_user_tables() -> None:
 
             CREATE INDEX IF NOT EXISTS idx_saved_members_user ON saved_members(user_id, last_used_at DESC);
             CREATE INDEX IF NOT EXISTS idx_search_history_user ON search_history(user_id, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS meetup_rooms (
+                room_code TEXT PRIMARY KEY,
+                host_name TEXT NOT NULL DEFAULT 'Host',
+                destination_station_id TEXT NOT NULL DEFAULT '',
+                start_time TEXT NOT NULL DEFAULT '',
+                include_under_construction BOOLEAN NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS meetup_room_members (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                room_code TEXT NOT NULL,
+                client_id TEXT NOT NULL,
+                member_name TEXT NOT NULL,
+                origin_station_id TEXT NOT NULL DEFAULT '',
+                reach_buffer_min INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'planning',
+                updated_at TEXT NOT NULL,
+                UNIQUE(room_code, client_id),
+                FOREIGN KEY(room_code) REFERENCES meetup_rooms(room_code) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_meetup_room_members_room ON meetup_room_members(room_code, id);
             """
         )
         # Upgrade legacy users table cleanly if username/verification columns are absent
@@ -592,6 +619,222 @@ def delete_search_history_item(user_id: int, item_id: int) -> bool:
         )
         conn.commit()
         return cur.rowcount > 0
+
+
+def _generate_room_code() -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "".join(alphabet[secrets.randbelow(len(alphabet))] for _ in range(6))
+
+
+def _normalize_room_code(raw: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (raw or "").upper())
+
+
+def get_meetup_room(room_code: str) -> Optional[MeetupRoomState]:
+    ensure_user_tables()
+    code = _normalize_room_code(room_code)
+    if not code:
+        return None
+    with get_connection() as conn:
+        room = conn.execute("SELECT * FROM meetup_rooms WHERE room_code = ?", (code,)).fetchone()
+        if not room:
+            return None
+        rows = conn.execute(
+            "SELECT * FROM meetup_room_members WHERE room_code = ? ORDER BY id ASC",
+            (code,),
+        ).fetchall()
+        members = [
+            MeetupRoomMember(
+                id=int(r["id"]),
+                room_code=r["room_code"],
+                client_id=r["client_id"],
+                member_name=r["member_name"],
+                origin_station_id=r["origin_station_id"] or "",
+                reach_buffer_min=int(r["reach_buffer_min"] or 0),
+                status=r["status"] or "planning",
+                updated_at=r["updated_at"],
+            )
+            for r in rows
+        ]
+        return MeetupRoomState(
+            room_code=room["room_code"],
+            host_name=room["host_name"],
+            destination_station_id=room["destination_station_id"] or "",
+            start_time=room["start_time"] or "",
+            include_under_construction=bool(room["include_under_construction"]),
+            created_at=room["created_at"],
+            updated_at=room["updated_at"],
+            members=members,
+        )
+
+
+def create_meetup_room(
+    host_name: str,
+    client_id: str,
+    origin_station_id: str = "",
+    reach_buffer_min: int = 0,
+    destination_station_id: str = "",
+    start_time: str = "",
+    include_under_construction: bool = False,
+    initial_friends: Optional[List[FriendInput]] = None,
+) -> MeetupRoomState:
+    ensure_user_tables()
+    now_iso = _utc_now_iso()
+    code = _generate_room_code()
+    clean_host = (host_name or "Host").strip() or "Host"
+    with get_connection() as conn:
+        for _ in range(5):
+            exists = conn.execute("SELECT 1 FROM meetup_rooms WHERE room_code = ?", (code,)).fetchone()
+            if not exists:
+                break
+            code = _generate_room_code()
+        conn.execute(
+            """
+            INSERT INTO meetup_rooms (
+                room_code, host_name, destination_station_id, start_time,
+                include_under_construction, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                code,
+                clean_host,
+                destination_station_id.strip(),
+                start_time.strip(),
+                1 if include_under_construction else 0,
+                now_iso,
+                now_iso,
+            ),
+        )
+        if initial_friends:
+            for idx, fr in enumerate(initial_friends):
+                f_cid = client_id if idx == 0 else f"seed_{idx}_{secrets.token_hex(4)}"
+                conn.execute(
+                    """
+                    INSERT INTO meetup_room_members (
+                        room_code, client_id, member_name, origin_station_id,
+                        reach_buffer_min, status, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, 'planning', ?)
+                    ON CONFLICT(room_code, client_id) DO UPDATE SET
+                        member_name = excluded.member_name,
+                        origin_station_id = excluded.origin_station_id,
+                        reach_buffer_min = excluded.reach_buffer_min,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        code,
+                        f_cid,
+                        (fr.name or f"Member {idx + 1}").strip(),
+                        (fr.origin_station_id or "").strip(),
+                        int(fr.reach_buffer_min or 0),
+                        now_iso,
+                    ),
+                )
+        elif clean_host:
+            conn.execute(
+                """
+                INSERT INTO meetup_room_members (
+                    room_code, client_id, member_name, origin_station_id,
+                    reach_buffer_min, status, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'planning', ?)
+                """,
+                (code, client_id, clean_host, origin_station_id.strip(), int(reach_buffer_min or 0), now_iso),
+            )
+        conn.commit()
+    return get_meetup_room(code)  # type: ignore
+
+
+def update_meetup_room_settings(
+    room_code: str,
+    destination_station_id: Optional[str] = None,
+    start_time: Optional[str] = None,
+    include_under_construction: Optional[bool] = None,
+) -> Optional[MeetupRoomState]:
+    ensure_user_tables()
+    code = _normalize_room_code(room_code)
+    now_iso = _utc_now_iso()
+    with get_connection() as conn:
+        room = conn.execute("SELECT 1 FROM meetup_rooms WHERE room_code = ?", (code,)).fetchone()
+        if not room:
+            return None
+        fields = ["updated_at = ?"]
+        values: list = [now_iso]
+        if destination_station_id is not None:
+            fields.append("destination_station_id = ?")
+            values.append(destination_station_id.strip())
+        if start_time is not None:
+            fields.append("start_time = ?")
+            values.append(start_time.strip())
+        if include_under_construction is not None:
+            fields.append("include_under_construction = ?")
+            values.append(1 if include_under_construction else 0)
+        values.append(code)
+        conn.execute(f"UPDATE meetup_rooms SET {', '.join(fields)} WHERE room_code = ?", values)
+        conn.commit()
+    return get_meetup_room(code)
+
+
+def upsert_meetup_room_member(
+    room_code: str,
+    client_id: str,
+    member_name: str,
+    origin_station_id: str = "",
+    reach_buffer_min: int = 0,
+    status_val: str = "planning",
+) -> Optional[MeetupRoomState]:
+    ensure_user_tables()
+    code = _normalize_room_code(room_code)
+    now_iso = _utc_now_iso()
+    with get_connection() as conn:
+        room = conn.execute("SELECT 1 FROM meetup_rooms WHERE room_code = ?", (code,)).fetchone()
+        if not room:
+            return None
+        conn.execute(
+            """
+            INSERT INTO meetup_room_members (
+                room_code, client_id, member_name, origin_station_id,
+                reach_buffer_min, status, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(room_code, client_id) DO UPDATE SET
+                member_name = excluded.member_name,
+                origin_station_id = excluded.origin_station_id,
+                reach_buffer_min = excluded.reach_buffer_min,
+                status = excluded.status,
+                updated_at = excluded.updated_at
+            """,
+            (
+                code,
+                client_id.strip(),
+                member_name.strip() or "Member",
+                origin_station_id.strip(),
+                int(max(0, min(120, reach_buffer_min))),
+                (status_val or "planning").strip(),
+                now_iso,
+            ),
+        )
+        conn.execute("UPDATE meetup_rooms SET updated_at = ? WHERE room_code = ?", (now_iso, code))
+        conn.commit()
+    return get_meetup_room(code)
+
+
+def remove_meetup_room_member(room_code: str, client_id: str) -> Optional[MeetupRoomState]:
+    ensure_user_tables()
+    code = _normalize_room_code(room_code)
+    now_iso = _utc_now_iso()
+    with get_connection() as conn:
+        room = conn.execute("SELECT 1 FROM meetup_rooms WHERE room_code = ?", (code,)).fetchone()
+        if not room:
+            return None
+        conn.execute(
+            "DELETE FROM meetup_room_members WHERE room_code = ? AND client_id = ?",
+            (code, client_id.strip()),
+        )
+        conn.execute("UPDATE meetup_rooms SET updated_at = ? WHERE room_code = ?", (now_iso, code))
+        conn.commit()
+    return get_meetup_room(code)
 
 
 def clear_search_history(user_id: int) -> None:

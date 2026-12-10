@@ -349,3 +349,96 @@ def test_auth_register_login_profile_history_and_members(tmp_path, monkeypatch):
     del_hist = client.delete(f"/api/user/history/{first_hist_id}", headers=headers)
     assert del_hist.status_code == 200
 
+
+def test_reach_buffer_suggest_destinations_and_live_rooms(tmp_path, monkeypatch):
+    orig_db = backend_db.get_db_path()
+    temp_db = tmp_path / "test_rooms_metro.db"
+    shutil.copy2(orig_db, temp_db)
+    monkeypatch.setenv("DB_PATH", str(temp_db))
+
+    # 1. Reach buffer pushes merge clock / leave times accurately
+    no_buf = client.post(
+        "/api/meetup/progressive",
+        json={
+            "friends": [
+                {"name": "A", "origin_station_id": "NETAJI_SUBHASH_PLACE", "reach_buffer_min": 0},
+                {"name": "B", "origin_station_id": "UTTAM_NAGAR_WEST", "reach_buffer_min": 0},
+            ],
+            "destination_station_id": "RAJIV_CHOWK",
+        },
+    )
+    with_buf = client.post(
+        "/api/meetup/progressive",
+        json={
+            "friends": [
+                {"name": "A", "origin_station_id": "NETAJI_SUBHASH_PLACE", "reach_buffer_min": 30},
+                {"name": "B", "origin_station_id": "UTTAM_NAGAR_WEST", "reach_buffer_min": 0},
+            ],
+            "destination_station_id": "RAJIV_CHOWK",
+        },
+    )
+    assert no_buf.status_code == 200
+    assert with_buf.status_code == 200
+    assert with_buf.json()[0]["total_arrival_clock_min"] > no_buf.json()[0]["total_arrival_clock_min"]
+    a_itin = next(p for p in with_buf.json()[0]["person_itineraries"] if p["friend_name"] == "A")
+    assert a_itin["reach_buffer_min"] == 30
+
+    # 2. Suggest best destinations across vibes
+    sug = client.post(
+        "/api/meetup/suggest-destinations",
+        json={
+            "friends": [
+                {"name": "A", "origin_station_id": "UTTAM_NAGAR_WEST"},
+                {"name": "B", "origin_station_id": "NOIDA_SEC_18"},
+            ],
+            "vibe": "cafes",
+            "max_results": 5,
+        },
+    )
+    assert sug.status_code == 200
+    options = sug.json()
+    assert len(options) >= 1
+    assert all("cafes" in opt["vibes"] or opt["is_interchange"] for opt in options)
+
+    # 3. Live Meetup Room lifecycle (create -> get -> patch -> member join/status -> remove)
+    room_res = client.post(
+        "/api/rooms",
+        json={
+            "host_name": "Paras",
+            "client_id": "client_1",
+            "origin_station_id": "UTTAM_NAGAR_WEST",
+            "reach_buffer_min": 10,
+            "destination_station_id": "RAJIV_CHOWK",
+            "start_time": "18:30",
+        },
+    )
+    assert room_res.status_code == 201
+    room = room_res.json()
+    code = room["room_code"]
+    assert len(code) == 6
+    assert len(room["members"]) == 1
+
+    join_res = client.post(
+        f"/api/rooms/{code}/member",
+        json={
+            "client_id": "client_2",
+            "member_name": "Sneha",
+            "origin_station_id": "HAUZ_KHAS",
+            "reach_buffer_min": 5,
+            "status": "heading",
+        },
+    )
+    assert join_res.status_code == 200
+    assert len(join_res.json()["members"]) == 2
+
+    upd_room = client.patch(
+        f"/api/rooms/{code}",
+        json={"destination_station_id": "MANDI_HOUSE"},
+    )
+    assert upd_room.status_code == 200
+    assert upd_room.json()["destination_station_id"] == "MANDI_HOUSE"
+
+    del_mem = client.delete(f"/api/rooms/{code}/member/client_2")
+    assert del_mem.status_code == 200
+    assert len(del_mem.json()["members"]) == 1
+

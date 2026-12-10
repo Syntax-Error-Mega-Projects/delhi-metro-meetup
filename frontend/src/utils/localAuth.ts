@@ -1,7 +1,10 @@
 import metroRaw from '../data/metroData.json';
 import {
   AuthResponse,
+  CreateRoomRequest,
+  LiveMemberStatus,
   LoginRequest,
+  MeetupRoomState,
   RegisterRequest,
   SavedMemberItem,
   SearchHistoryCreate,
@@ -409,4 +412,161 @@ export function clearUserHistoryLocal(token: string | null): void {
     HISTORY_KEY,
     all.filter((h) => h.user_id !== userId)
   );
+}
+
+const ROOMS_KEY = 'metro_live_rooms_v1';
+
+function broadcastRoomChange(code: string): void {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('metro_live_rooms_channel');
+      ch.postMessage({ roomCode: code });
+      ch.close();
+    }
+  } catch {
+    // Ignore unsupported BroadcastChannel contexts
+  }
+}
+
+function genLocalRoomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+export function getMeetupRoomLocal(roomCode: string): MeetupRoomState {
+  const code = roomCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const map = readJson<Record<string, MeetupRoomState>>(ROOMS_KEY, {});
+  const room = map[code];
+  if (!room) throw new LocalAuthError('Live room not found.', 404);
+  return room;
+}
+
+export function createMeetupRoomLocal(req: CreateRoomRequest): MeetupRoomState {
+  const map = readJson<Record<string, MeetupRoomState>>(ROOMS_KEY, {});
+  let code = genLocalRoomCode();
+  while (map[code]) code = genLocalRoomCode();
+  const nowIso = new Date().toISOString();
+  const cleanHost = (req.host_name || 'Host').trim() || 'Host';
+  const members =
+    req.initial_friends && req.initial_friends.length > 0
+      ? req.initial_friends.map((f, idx) => ({
+          id: idx + 1,
+          room_code: code,
+          client_id: idx === 0 ? req.client_id : `seed_${idx}_${randomHex(3)}`,
+          member_name: (f.name || `Member ${idx + 1}`).trim(),
+          origin_station_id: (f.origin_station_id || '').trim(),
+          reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(f.reach_buffer_min || 0)))),
+          status: 'planning' as LiveMemberStatus,
+          updated_at: nowIso,
+        }))
+      : [
+          {
+            id: 1,
+            room_code: code,
+            client_id: req.client_id,
+            member_name: cleanHost,
+            origin_station_id: (req.origin_station_id || '').trim(),
+            reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(req.reach_buffer_min || 0)))),
+            status: 'planning' as LiveMemberStatus,
+            updated_at: nowIso,
+          },
+        ];
+
+  const state: MeetupRoomState = {
+    room_code: code,
+    host_name: cleanHost,
+    destination_station_id: (req.destination_station_id || '').trim(),
+    start_time: (req.start_time || '').trim(),
+    include_under_construction: Boolean(req.include_under_construction),
+    created_at: nowIso,
+    updated_at: nowIso,
+    members,
+  };
+  map[code] = state;
+  writeJson(ROOMS_KEY, map);
+  broadcastRoomChange(code);
+  return state;
+}
+
+export function updateMeetupRoomLocal(
+  roomCode: string,
+  patch: { destination_station_id?: string; start_time?: string; include_under_construction?: boolean }
+): MeetupRoomState {
+  const code = roomCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const map = readJson<Record<string, MeetupRoomState>>(ROOMS_KEY, {});
+  const room = map[code];
+  if (!room) throw new LocalAuthError('Live room not found.', 404);
+  map[code] = {
+    ...room,
+    destination_station_id: patch.destination_station_id !== undefined ? patch.destination_station_id.trim() : room.destination_station_id,
+    start_time: patch.start_time !== undefined ? patch.start_time.trim() : room.start_time,
+    include_under_construction: patch.include_under_construction !== undefined ? Boolean(patch.include_under_construction) : room.include_under_construction,
+    updated_at: new Date().toISOString(),
+  };
+  writeJson(ROOMS_KEY, map);
+  broadcastRoomChange(code);
+  return map[code];
+}
+
+export function upsertMeetupRoomMemberLocal(
+  roomCode: string,
+  member: {
+    client_id: string;
+    member_name: string;
+    origin_station_id: string;
+    reach_buffer_min?: number;
+    status?: LiveMemberStatus;
+  }
+): MeetupRoomState {
+  const code = roomCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const map = readJson<Record<string, MeetupRoomState>>(ROOMS_KEY, {});
+  const room = map[code];
+  if (!room) throw new LocalAuthError('Live room not found.', 404);
+  const nowIso = new Date().toISOString();
+  const idx = room.members.findIndex((m) => m.client_id === member.client_id);
+  const nextList = [...room.members];
+  if (idx !== -1) {
+    nextList[idx] = {
+      ...nextList[idx],
+      member_name: member.member_name.trim() || 'Member',
+      origin_station_id: (member.origin_station_id || '').trim(),
+      reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(member.reach_buffer_min || 0)))),
+      status: member.status || nextList[idx].status,
+      updated_at: nowIso,
+    };
+  } else {
+    nextList.push({
+      id: nextList.reduce((m, x) => Math.max(m, x.id || 0), 0) + 1,
+      room_code: code,
+      client_id: member.client_id,
+      member_name: member.member_name.trim() || 'Member',
+      origin_station_id: (member.origin_station_id || '').trim(),
+      reach_buffer_min: Math.max(0, Math.min(120, Math.round(Number(member.reach_buffer_min || 0)))),
+      status: member.status || 'planning',
+      updated_at: nowIso,
+    });
+  }
+  map[code] = { ...room, members: nextList, updated_at: nowIso };
+  writeJson(ROOMS_KEY, map);
+  broadcastRoomChange(code);
+  return map[code];
+}
+
+export function removeMeetupRoomMemberLocal(roomCode: string, clientId: string): MeetupRoomState {
+  const code = roomCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const map = readJson<Record<string, MeetupRoomState>>(ROOMS_KEY, {});
+  const room = map[code];
+  if (!room) throw new LocalAuthError('Live room not found.', 404);
+  map[code] = {
+    ...room,
+    members: room.members.filter((m) => m.client_id !== clientId),
+    updated_at: new Date().toISOString(),
+  };
+  writeJson(ROOMS_KEY, map);
+  broadcastRoomChange(code);
+  return map[code];
 }

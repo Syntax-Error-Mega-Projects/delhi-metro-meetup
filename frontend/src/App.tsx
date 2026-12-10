@@ -9,16 +9,20 @@ import {
   SearchHistoryItem,
   SavedMemberItem,
   AuthResponse,
+  MeetupRoomState,
 } from './types';
 import * as api from './services/api';
 import { FriendInputList, MemberDraft } from './components/FriendInputList';
 import { DestinationSelect } from './components/DestinationSelect';
+import { DestinationSuggestPanel } from './components/DestinationSuggestPanel';
 import { ProgressivePlanPanel } from './components/ProgressivePlanPanel';
+import { LiveRoomModal } from './components/LiveRoomModal';
 import { MetroMap } from './components/MetroMap';
 import { AuthModal } from './components/AuthModal';
 import { ProfileModal } from './components/ProfileModal';
 import { getFriendColor } from './constants/lines';
 import { getDefaultStartTime } from './utils/time';
+import { decodeSharedUrlParams } from './utils/sharePlan';
 import {
   AlertCircle,
   ArrowLeft,
@@ -32,6 +36,7 @@ import {
   Map as MapIcon,
   MapPin,
   Moon,
+  Radio,
   Route,
   Share,
   SlidersHorizontal,
@@ -106,9 +111,7 @@ function App() {
       }
       return;
     }
-    if (isIOS && !isStandalone) {
-      setShowIOSInstallModal(true);
-    }
+    setShowIOSInstallModal(true);
   };
 
   // Form State (Starts empty — no preloaded names or routes)
@@ -151,6 +154,10 @@ function App() {
   const [savedMembers, setSavedMembers] = useState<SavedMemberItem[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+
+  // Live Collaborative Room State
+  const [activeRoom, setActiveRoom] = useState<MeetupRoomState | null>(null);
+  const [liveRoomModalOpen, setLiveRoomModalOpen] = useState(false);
 
   const requestSeqRef = useRef(0);
   const currentUserRef = useRef<UserProfile | null>(null);
@@ -290,6 +297,35 @@ function App() {
     }
   }, []);
 
+  const applyRoomStateToPlanner = useCallback(
+    (room: MeetupRoomState, shouldFit = false) => {
+      const nextFriends: FriendInput[] = room.members
+        .filter((m) => Boolean(m.origin_station_id))
+        .map((m) => ({
+          name: m.member_name,
+          origin_station_id: m.origin_station_id,
+          reach_buffer_min: m.reach_buffer_min || 0,
+        }));
+      setFriends(nextFriends);
+      const nextDest = room.destination_station_id || '';
+      if (nextDest) setDestinationId(nextDest);
+      if (room.start_time) setStartTime(room.start_time);
+      const nextUC = Boolean(room.include_under_construction);
+      if (nextUC) setIncludeUnderConstruction(true);
+      syncRoutesIfReady(nextFriends, nextDest, nextUC, shouldFit);
+    },
+    [syncRoutesIfReady]
+  );
+
+  useEffect(() => {
+    if (!activeRoom?.room_code) return;
+    const unsubscribe = api.subscribeLiveRoom(activeRoom.room_code, (updated) => {
+      setActiveRoom(updated);
+      applyRoomStateToPlanner(updated, false);
+    });
+    return unsubscribe;
+  }, [activeRoom?.room_code]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     async function init() {
       try {
@@ -298,6 +334,28 @@ function App() {
         setEdges(e);
         if (await api.hasStoredSession()) {
           await loadUserWorkspaceData();
+        }
+
+        const { sharedPlan, roomCode } = decodeSharedUrlParams();
+        if (roomCode) {
+          setGuestMode(true);
+          try {
+            const fetchedRoom = await api.fetchLiveRoom(roomCode);
+            setActiveRoom(fetchedRoom);
+            applyRoomStateToPlanner(fetchedRoom, true);
+            setLiveRoomModalOpen(true);
+          } catch {
+            setMapNotice({ message: `Live Room ${roomCode} not found or expired.` });
+          }
+        } else if (sharedPlan) {
+          setGuestMode(true);
+          const nextUC = Boolean(sharedPlan.includeUnderConstruction);
+          setFriends(sharedPlan.friends);
+          setDestinationId(sharedPlan.destinationId);
+          if (sharedPlan.startTime) setStartTime(sharedPlan.startTime);
+          if (nextUC) setIncludeUnderConstruction(true);
+          runPlanner(sharedPlan.friends, sharedPlan.destinationId, nextUC, true, true);
+          setMapNotice({ message: 'Loaded shared meetup plan!' });
         }
       } catch (err) {
         console.error('Failed to init:', err);
@@ -553,7 +611,7 @@ function App() {
       <div className="w-full max-w-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-4 space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
-            Install Metro Meetup App
+            Get Metro Meetup Mobile App
           </h3>
           <button
             type="button"
@@ -563,19 +621,38 @@ function App() {
             <X className="w-4 h-4" />
           </button>
         </div>
-        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-          Install this planner on your iPhone/iPad home screen so it launches full screen and works completely offline in the metro:
-        </p>
-        <ol className="text-xs text-slate-700 dark:text-slate-200 space-y-2 bg-slate-50 dark:bg-slate-800/80 p-3 rounded-xl">
-          <li className="flex items-center gap-2">
-            <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">1</span>
-            <span>Tap Safari&apos;s <Share className="w-3.5 h-3.5 inline text-indigo-600 dark:text-indigo-400" /> <strong>Share</strong> button</span>
-          </li>
-          <li className="flex items-center gap-2">
-            <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">2</span>
-            <span>Scroll down &amp; tap <strong>Add to Home Screen</strong></span>
-          </li>
-        </ol>
+        {isIOS ? (
+          <>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Install this planner on your iPhone/iPad home screen so it launches full screen and works completely offline in the metro:
+            </p>
+            <ol className="text-xs text-slate-700 dark:text-slate-200 space-y-2 bg-slate-50 dark:bg-slate-800/80 p-3 rounded-xl">
+              <li className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">1</span>
+                <span>Tap Safari&apos;s <Share className="w-3.5 h-3.5 inline text-indigo-600 dark:text-indigo-400" /> <strong>Share</strong> button</span>
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[11px] font-bold flex items-center justify-center shrink-0">2</span>
+                <span>Scroll down &amp; tap <strong>Add to Home Screen</strong></span>
+              </li>
+            </ol>
+          </>
+        ) : (
+          <div className="space-y-2.5">
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Download the standalone <strong>Android APK</strong> (built via Capacitor) or add the PWA from Chrome&apos;s menu (&vellip; &rarr; <strong>Install app</strong>):
+            </p>
+            <a
+              href="https://github.com/Syntax-Error-Mega-Projects/delhi-metro-meetup/releases/latest/download/delhi-metro-meetup-debug.apk"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm"
+            >
+              <Download className="w-4 h-4" />
+              <span>Download Android APK</span>
+            </a>
+          </div>
+        )}
         <button
           type="button"
           onClick={() => setShowIOSInstallModal(false)}
@@ -605,7 +682,7 @@ function App() {
           stations={stations}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
-          canInstall={!isStandalone && (Boolean(installPrompt) || isIOS)}
+          canInstall={!isStandalone}
           onInstallClick={handleInstallClick}
           onSuccess={handleAuthSuccess}
           onContinueGuest={() => setGuestMode(true)}
@@ -633,16 +710,16 @@ function App() {
         </div>
 
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-          {/* Install App Button (shown on supported browsers or iOS Safari when not yet installed) */}
-          {!isStandalone && (installPrompt || isIOS) && (
+          {/* Install / APK Button (shown when not already running standalone) */}
+          {!isStandalone && (
             <button
               type="button"
               onClick={handleInstallClick}
               className="px-2 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10.5px] sm:text-[11px] font-bold flex items-center gap-1 shadow-sm transition-colors shrink-0"
-              title="Download / Install app on your device for offline use"
+              title="Install PWA or download Android APK"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Install</span>
+              <span className="hidden sm:inline">{installPrompt ? 'Install' : 'App / APK'}</span>
             </button>
           )}
 
@@ -666,10 +743,31 @@ function App() {
             <input
               type="time"
               value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
+              onChange={(e) => {
+                const nextTime = e.target.value;
+                setStartTime(nextTime);
+                if (activeRoom) {
+                  void api.updateLiveRoomSettings(activeRoom.room_code, { start_time: nextTime });
+                }
+              }}
               className="bg-transparent text-[11px] font-bold text-slate-800 dark:text-slate-100 focus:outline-none w-[62px] sm:w-[74px]"
             />
           </label>
+
+          {/* Live Room Button */}
+          <button
+            type="button"
+            onClick={() => setLiveRoomModalOpen(true)}
+            className={`px-2 py-1.5 rounded-lg text-[10.5px] sm:text-[11px] font-bold flex items-center gap-1 border transition-colors shrink-0 ${
+              activeRoom
+                ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
+                : 'bg-slate-100 dark:bg-slate-800 hover:bg-violet-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+            }`}
+            title={activeRoom ? `Connected to Live Room ${activeRoom.room_code}` : 'Start or join Live Meetup Room'}
+          >
+            <Radio className={`w-3.5 h-3.5 ${activeRoom ? 'text-emerald-500 animate-pulse' : 'text-violet-600 dark:text-violet-400'}`} />
+            <span className="hidden sm:inline">{activeRoom ? activeRoom.room_code : 'Live'}</span>
+          </button>
 
           <button
             type="button"
@@ -801,7 +899,12 @@ function App() {
                 <DestinationSelect
                   stations={stations}
                   value={destinationId}
-                  onChange={handleDestinationChange}
+                  onChange={(id) => {
+                    handleDestinationChange(id);
+                    if (activeRoom && id) {
+                      void api.updateLiveRoomSettings(activeRoom.room_code, { destination_station_id: id });
+                    }
+                  }}
                   isPickingOnMap={clickMode.type === 'set_destination'}
                   onPickFromMap={() =>
                     setClickMode(
@@ -811,6 +914,8 @@ function App() {
                     )
                   }
                   onFocusStation={triggerFocusStation}
+                  friends={friends}
+                  includeUnderConstruction={includeUnderConstruction}
                 />
               </div>
             )}
@@ -831,24 +936,35 @@ function App() {
             )}
 
             {!isReadyForRoutes ? (
-              <div className="bg-slate-50 dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-4 space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
-                <div className="font-bold text-slate-800 dark:text-slate-100">How to plan your Join En-Route plan:</div>
-                <div className="flex items-center gap-2">
-                  <span className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${validMemberCount >= 2 ? 'bg-emerald-600 text-white' : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'}`}>
-                    1
-                  </span>
-                  <span>
-                    Add <strong>2+ members</strong> with their names &amp; stations ({validMemberCount}/2 added)
-                  </span>
+              <div className="space-y-3">
+                <div className="bg-slate-50 dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-4 space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
+                  <div className="font-bold text-slate-800 dark:text-slate-100">How to plan your Join En-Route plan:</div>
+                  <div className="flex items-center gap-2">
+                    <span className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${validMemberCount >= 2 ? 'bg-emerald-600 text-white' : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'}`}>
+                      1
+                    </span>
+                    <span>
+                      Add <strong>2+ members</strong> with their names &amp; stations ({validMemberCount}/2 added)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${destinationId ? 'bg-emerald-600 text-white' : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'}`}>
+                      2
+                    </span>
+                    <span>
+                      Pick a <strong>Destination</strong> ({destinationId ? destinationName : 'not selected'})
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${destinationId ? 'bg-emerald-600 text-white' : 'bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300'}`}>
-                    2
-                  </span>
-                  <span>
-                    Pick a <strong>Destination</strong> ({destinationId ? destinationName : 'not selected'})
-                  </span>
-                </div>
+                {validMemberCount >= 2 && !destinationId && (
+                  <DestinationSuggestPanel
+                    friends={friends}
+                    stations={stations}
+                    selectedDestinationId={destinationId}
+                    includeUnderConstruction={includeUnderConstruction}
+                    onSelectDestination={handleDestinationChange}
+                  />
+                )}
               </div>
             ) : (
               <ProgressivePlanPanel
@@ -863,6 +979,10 @@ function App() {
                 onFocusFriend={setFocusedFriendIndex}
                 onFocusStation={triggerFocusStation}
                 edges={edges}
+                friends={friends}
+                includeUnderConstruction={includeUnderConstruction}
+                activeRoomCode={activeRoom?.room_code || null}
+                onOpenLiveRoom={() => setLiveRoomModalOpen(true)}
                 startTime={startTime}
                 isLoading={isPlanningProgressive}
               />
@@ -1052,6 +1172,9 @@ function App() {
                   onChange={(stationId) => {
                     const saved = handleDestinationChange(stationId);
                     if (saved) {
+                      if (activeRoom) {
+                        void api.updateLiveRoomSettings(activeRoom.room_code, { destination_station_id: stationId });
+                      }
                       setMobilePanelOpen(false);
                     }
                   }}
@@ -1065,6 +1188,8 @@ function App() {
                     setMobilePanelOpen(false);
                   }}
                   onFocusStation={triggerFocusStation}
+                  friends={friends}
+                  includeUnderConstruction={includeUnderConstruction}
                   inlinePicker
                 />
               )}
@@ -1093,6 +1218,18 @@ function App() {
                         {destinationId ? 'Change Dest' : 'Pick Dest'}
                       </button>
                     </div>
+                    {validMemberCount >= 2 && !destinationId && (
+                      <DestinationSuggestPanel
+                        friends={friends}
+                        stations={stations}
+                        selectedDestinationId={destinationId}
+                        includeUnderConstruction={includeUnderConstruction}
+                        onSelectDestination={(id) => {
+                          handleDestinationChange(id);
+                          setMobileTab('plan');
+                        }}
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => setMobilePanelOpen(false)}
@@ -1124,6 +1261,13 @@ function App() {
                     }}
                     onViewMap={() => setMobilePanelOpen(false)}
                     edges={edges}
+                    friends={friends}
+                    includeUnderConstruction={includeUnderConstruction}
+                    activeRoomCode={activeRoom?.room_code || null}
+                    onOpenLiveRoom={() => {
+                      setMobilePanelOpen(false);
+                      setLiveRoomModalOpen(true);
+                    }}
                     startTime={startTime}
                     isLoading={isPlanningProgressive}
                   />
@@ -1211,7 +1355,7 @@ function App() {
             stations={stations}
             darkMode={darkMode}
             onToggleDarkMode={() => setDarkMode((d) => !d)}
-            canInstall={!isStandalone && (Boolean(installPrompt) || isIOS)}
+            canInstall={!isStandalone}
             onInstallClick={handleInstallClick}
             onSuccess={handleAuthSuccess}
             onClose={() => setAuthModalOpen(false)}
@@ -1233,6 +1377,36 @@ function App() {
             onClearHistory={handleClearHistory}
             onLogout={handleLogout}
             onClose={() => setProfileModalOpen(false)}
+          />
+        )}
+
+        {/* Live Meetup Room Collaboration Modal */}
+        {liveRoomModalOpen && (
+          <LiveRoomModal
+            stations={stations}
+            room={activeRoom}
+            currentFriends={friends}
+            destinationId={destinationId}
+            startTime={startTime}
+            includeUnderConstruction={includeUnderConstruction}
+            currentUser={currentUser}
+            onRoomConnected={(updated) => {
+              setActiveRoom(updated);
+              applyRoomStateToPlanner(updated, false);
+            }}
+            onSyncRoomToPlanner={(roomState) => {
+              applyRoomStateToPlanner(roomState, true);
+              setMobileTab('plan');
+              if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                setMobilePanelOpen(true);
+              }
+            }}
+            onLeaveRoom={() => {
+              setActiveRoom(null);
+              setLiveRoomModalOpen(false);
+              setMapNotice({ message: 'Disconnected from Live Room' });
+            }}
+            onClose={() => setLiveRoomModalOpen(false)}
           />
         )}
 

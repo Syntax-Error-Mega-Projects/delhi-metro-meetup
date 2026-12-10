@@ -99,3 +99,29 @@ CREATE TABLE IF NOT EXISTS search_history (
 
 CREATE INDEX IF NOT EXISTS idx_saved_members_user ON saved_members(user_id, last_used_at DESC);
 CREATE INDEX IF NOT EXISTS idx_search_history_user ON search_history(user_id, created_at DESC);
+
+-- Live Collaborative Meetup Rooms
+CREATE TABLE IF NOT EXISTS meetup_rooms (
+    room_code TEXT PRIMARY KEY,
+    host_name TEXT NOT NULL DEFAULT 'Host',
+    destination_station_id TEXT NOT NULL DEFAULT '',
+    start_time TEXT NOT NULL DEFAULT '',
+    include_under_construction BOOLEAN NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meetup_room_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_code TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    member_name TEXT NOT NULL,
+    origin_station_id TEXT NOT NULL DEFAULT '',
+    reach_buffer_min INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'planning',
+    updated_at TEXT NOT NULL,
+    UNIQUE(room_code, client_id),
+    FOREIGN KEY(room_code) REFERENCES meetup_rooms(room_code) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_meetup_room_members_room ON meetup_room_members(room_code, id);

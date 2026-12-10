@@ -28,6 +28,7 @@ class TrackSegment(BaseModel):
 class FriendInput(BaseModel):
     name: str
     origin_station_id: str
+    reach_buffer_min: int = Field(default=0, ge=0, le=120)
 
 
 class AnalyzeRequest(BaseModel):
@@ -160,6 +161,7 @@ class PersonProgressiveItinerary(BaseModel):
     full_path_stations: List[Station]
     lines_used: List[str]
     interchanges: List[str]
+    reach_buffer_min: int = 0
 
 
 class ProgressivePlan(BaseModel):
@@ -174,6 +176,81 @@ class ProgressivePlan(BaseModel):
     max_travel_time_min: float
     total_arrival_clock_min: float
     score: float
+
+
+class SuggestDestinationsRequest(BaseModel):
+    friends: List[FriendInput]
+    vibe: Optional[str] = None  # "all" | "cafes" | "shopping" | "heritage" | "nature" | "budget"
+    max_results: int = Field(default=8, ge=1, le=20)
+    include_under_construction: Optional[bool] = None
+
+
+class SuggestedDestinationOption(BaseModel):
+    station_id: str
+    station_name: str
+    line: str
+    line_code: str
+    is_interchange: bool
+    vibes: List[str]
+    hangout_note: str
+    max_travel_time_min: float
+    min_travel_time_min: float
+    total_group_travel_time_min: float
+    wait_time_spread_min: float
+    per_friend_minutes: List[float]
+    score: float
+
+
+# =============================================================================
+# Live Meetup Room Collaboration Models
+# =============================================================================
+
+
+class MeetupRoomMember(BaseModel):
+    id: int = 0
+    room_code: str
+    client_id: str
+    member_name: str
+    origin_station_id: str = ""
+    reach_buffer_min: int = 0
+    status: str = "planning"
+    updated_at: str = ""
+
+
+class MeetupRoomState(BaseModel):
+    room_code: str
+    host_name: str = "Host"
+    destination_station_id: str = ""
+    start_time: str = ""
+    include_under_construction: bool = False
+    created_at: str = ""
+    updated_at: str = ""
+    members: List[MeetupRoomMember] = []
+
+
+class CreateRoomRequest(BaseModel):
+    host_name: str = "Host"
+    client_id: str
+    origin_station_id: str = ""
+    reach_buffer_min: int = Field(default=0, ge=0, le=120)
+    destination_station_id: str = ""
+    start_time: str = ""
+    include_under_construction: bool = False
+    initial_friends: List[FriendInput] = []
+
+
+class UpdateRoomSettingsRequest(BaseModel):
+    destination_station_id: Optional[str] = None
+    start_time: Optional[str] = None
+    include_under_construction: Optional[bool] = None
+
+
+class UpsertRoomMemberRequest(BaseModel):
+    client_id: str
+    member_name: str
+    origin_station_id: str = ""
+    reach_buffer_min: int = Field(default=0, ge=0, le=120)
+    status: str = "planning"
 
 
 # =============================================================================

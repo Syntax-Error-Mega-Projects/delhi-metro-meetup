@@ -2,10 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { FriendInput, SavedMemberItem, Station, UserProfile } from '../types';
 import { StationSelect } from './StationSelect';
 import { getFriendColor } from '../constants/lines';
+import { detectNearestStationFromBrowser } from '../utils/nearestStation';
 import {
   Check,
+  Clock,
   Crosshair,
   History,
+  Loader2,
   LocateFixed,
   LogIn,
   Plus,
@@ -63,6 +66,8 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
   const [composerOpen, setComposerOpen] = useState<boolean>(friends.length === 0);
   const [draftName, setDraftName] = useState<string>('');
   const [draftStationId, setDraftStationId] = useState<string>('');
+  const [draftBufferMin, setDraftBufferMin] = useState<number>(0);
+  const [locatingDraft, setLocatingDraft] = useState<boolean>(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
@@ -95,10 +100,31 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
     }
   };
 
+  const handleBufferChange = (index: number, reachBufferMin: number) => {
+    const updated = [...friends];
+    updated[index] = { ...updated[index], reach_buffer_min: reachBufferMin };
+    onChange(updated);
+  };
+
+  const handleAutoDetectDraftStation = async () => {
+    if (locatingDraft) return;
+    setDraftError(null);
+    setLocatingDraft(true);
+    try {
+      const res = await detectNearestStationFromBrowser(stations);
+      setDraftStationId(res.station.id);
+    } catch (err: any) {
+      setDraftError(err?.message || 'Unable to detect GPS location. Select station manually.');
+    } finally {
+      setLocatingDraft(false);
+    }
+  };
+
   const handleOpenComposer = () => {
     setComposerOpen(true);
     setDraftName('');
     setDraftStationId('');
+    setDraftBufferMin(0);
     setDraftError(null);
     window.setTimeout(() => {
       topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -121,13 +147,21 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
       setDraftError('Starting station cannot be the same as the Destination.');
       return;
     }
-    const updated = [...friends, { name: trimmedName, origin_station_id: draftStationId }];
+    const updated = [
+      ...friends,
+      {
+        name: trimmedName,
+        origin_station_id: draftStationId,
+        reach_buffer_min: draftBufferMin,
+      },
+    ];
     onChange(updated);
     if (onMemberSaved) {
       onMemberSaved(trimmedName, draftStationId);
     }
     setDraftName('');
     setDraftStationId('');
+    setDraftBufferMin(0);
     setDraftError(null);
     setComposerOpen(false);
     if (onDraftCancel) onDraftCancel();
@@ -242,16 +276,28 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
               <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
                 Starting Station
               </label>
-              {onPickNewMemberStationOnMap && (
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onPickNewMemberStationOnMap(draftName)}
-                  className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 hover:border-indigo-400 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1"
+                  onClick={handleAutoDetectDraftStation}
+                  disabled={locatingDraft}
+                  className="px-2 py-0.5 rounded-lg bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-700 hover:border-violet-400 text-[11px] font-bold text-violet-700 dark:text-violet-300 flex items-center gap-1"
+                  title="Auto-detect nearest metro station via GPS"
                 >
-                  <Crosshair className="w-3 h-3" />
-                  Pick on Map
+                  {locatingDraft ? <Loader2 className="w-3 h-3 animate-spin" /> : <LocateFixed className="w-3 h-3" />}
+                  <span>{locatingDraft ? 'Locating' : 'GPS'}</span>
                 </button>
-              )}
+                {onPickNewMemberStationOnMap && (
+                  <button
+                    type="button"
+                    onClick={() => onPickNewMemberStationOnMap(draftName)}
+                    className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 hover:border-indigo-400 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1"
+                  >
+                    <Crosshair className="w-3 h-3" />
+                    Pick on Map
+                  </button>
+                )}
+              </div>
             </div>
 
             <StationSelect
@@ -261,11 +307,30 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
                 setDraftStationId(id);
                 if (draftError) setDraftError(null);
               }}
-              placeholder="Search starting station..."
+              placeholder="Search station or landmark..."
               inlineMode={inlineStationPicker}
               collapseWhenSelected={inlineStationPicker}
               listMaxHeightClass="max-h-40"
             />
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1">
+                <Clock className="w-3 h-3 text-slate-400" />
+                Time to reach station
+              </span>
+              <select
+                value={draftBufferMin}
+                onChange={(e) => setDraftBufferMin(Number(e.target.value))}
+                className="px-2 py-1 text-[11px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:border-indigo-500"
+              >
+                <option value={0}>At station (+0m)</option>
+                <option value={5}>+5 min walk</option>
+                <option value={10}>+10 min feeder</option>
+                <option value={15}>+15 min feeder</option>
+                <option value={20}>+20 min feeder</option>
+                <option value={30}>+30 min feeder</option>
+              </select>
+            </div>
           </div>
 
           {draftError && (
@@ -351,13 +416,30 @@ export const FriendInputList: React.FC<FriendInputListProps> = ({
                 </button>
               </div>
 
-              <StationSelect
-                stations={stations}
-                value={friend.origin_station_id}
-                onChange={(stationId) => handleStationChange(index, stationId)}
-                placeholder="Choose or tap starting station..."
-                error={friendError?.origin}
-              />
+              <div className="flex items-center gap-1.5">
+                <div className="flex-1 min-w-0">
+                  <StationSelect
+                    stations={stations}
+                    value={friend.origin_station_id}
+                    onChange={(stationId) => handleStationChange(index, stationId)}
+                    placeholder="Choose or tap starting station..."
+                    error={friendError?.origin}
+                  />
+                </div>
+                <select
+                  value={friend.reach_buffer_min || 0}
+                  onChange={(e) => handleBufferChange(index, Number(e.target.value))}
+                  title="Walk / e-rickshaw buffer to reach starting metro station"
+                  className="h-[38px] px-2 text-[11px] font-bold bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-600 dark:text-slate-200 shrink-0 focus:outline-none focus:border-indigo-500"
+                >
+                  <option value={0}>+0m</option>
+                  <option value={5}>+5m</option>
+                  <option value={10}>+10m</option>
+                  <option value={15}>+15m</option>
+                  <option value={20}>+20m</option>
+                  <option value={30}>+30m</option>
+                </select>
+              </div>
             </div>
           );
         })}

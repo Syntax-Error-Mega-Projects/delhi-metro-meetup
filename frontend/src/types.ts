@@ -24,6 +24,7 @@ export interface TrackSegment {
 export interface FriendInput {
   name: string;
   origin_station_id: string;
+  reach_buffer_min?: number;
 }
 
 export interface MeetupOption {
@@ -158,6 +159,7 @@ export interface PersonProgressiveItinerary {
   full_path_stations: Station[];
   lines_used: string[];
   interchanges: string[];
+  reach_buffer_min?: number;
 }
 
 export interface ProgressivePlan {
@@ -239,6 +241,66 @@ export interface SearchHistoryCreate {
   destination_station_name?: string;
   plan_title?: string;
   total_detour_min?: number;
+}
+
+export type HubVibe = 'all' | 'cafes' | 'shopping' | 'heritage' | 'nature' | 'budget';
+
+export interface SuggestDestinationsRequest {
+  friends: FriendInput[];
+  vibe?: HubVibe;
+  max_results?: number;
+  include_under_construction?: boolean | null;
+}
+
+export interface SuggestedDestinationOption {
+  station_id: string;
+  station_name: string;
+  line: string;
+  line_code: string;
+  is_interchange: boolean;
+  vibes: string[];
+  hangout_note: string;
+  max_travel_time_min: number;
+  min_travel_time_min: number;
+  total_group_travel_time_min: number;
+  wait_time_spread_min: number;
+  per_friend_minutes: number[];
+  score: number;
+}
+
+export type LiveMemberStatus = 'planning' | 'heading' | 'boarded' | 'waiting' | 'arrived';
+
+export interface MeetupRoomMember {
+  id?: number;
+  room_code: string;
+  client_id: string;
+  member_name: string;
+  origin_station_id: string;
+  reach_buffer_min: number;
+  status: LiveMemberStatus;
+  updated_at: string;
+}
+
+export interface MeetupRoomState {
+  room_code: string;
+  host_name: string;
+  destination_station_id: string;
+  start_time: string;
+  include_under_construction: boolean;
+  created_at: string;
+  updated_at: string;
+  members: MeetupRoomMember[];
+}
+
+export interface CreateRoomRequest {
+  host_name: string;
+  client_id: string;
+  origin_station_id?: string;
+  reach_buffer_min?: number;
+  destination_station_id?: string;
+  start_time?: string;
+  include_under_construction?: boolean;
+  initial_friends?: FriendInput[];
 }
 
 export interface SearchHistoryCreateResponse {

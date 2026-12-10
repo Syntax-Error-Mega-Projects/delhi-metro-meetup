@@ -13,6 +13,8 @@ import {
   ProgressivePlanRequest,
   RouteEdgeLeg,
   Station,
+  SuggestDestinationsRequest,
+  SuggestedDestinationOption,
   TrackSegment,
 } from '../types';
 
@@ -769,7 +771,8 @@ function materializeProgressivePlan(
     const stObj = stationsMap.get(stId)!;
 
     if (node.leafIdx !== undefined) {
-      return { clock: 0, indices: [node.leafIdx], lines: new Map([[node.leafIdx, null]]) };
+      const buf = Math.max(0, Number(friends[node.leafIdx]?.reach_buffer_min || 0));
+      return { clock: buf, indices: [node.leafIdx], lines: new Map([[node.leafIdx, null]]) };
     }
 
     if (node.children.length === 1) {
@@ -1033,7 +1036,8 @@ function materializeProgressivePlan(
       }
     }
 
-    const recLeave = round1(Math.max(0, firstEvClock - firstLegTime - transferAtJoin));
+    const bufMin = Math.max(0, Math.round(Number(f.reach_buffer_min || 0)));
+    const recLeave = round1(Math.max(0, firstEvClock - firstLegTime - transferAtJoin - bufMin));
 
     personItineraries.push({
       friend_name: f.name,
@@ -1049,6 +1053,7 @@ function materializeProgressivePlan(
       full_path_stations: fullStations,
       lines_used: linesUsed,
       interchanges,
+      reach_buffer_min: bufMin,
     });
   }
 
@@ -1195,4 +1200,128 @@ export function planProgressiveMeetupLocal(req: ProgressivePlanRequest): Progres
     p.plan_rank = idx + 1;
   });
   return plans.slice(0, maxPlans);
+}
+
+const SUGGESTED_HUB_CATALOG: Record<string, { vibes: string[]; note: string }> = {
+  RAJIV_CHOWK: { vibes: ['cafes', 'shopping', 'budget'], note: 'Connaught Place • Cafes, shopping circles & central hub' },
+  HAUZ_KHAS: { vibes: ['cafes', 'nature'], note: 'Hauz Khas Village • Cafes, Deer Park & lakeside galleries' },
+  KHAN_MARKET: { vibes: ['cafes', 'shopping'], note: 'Khan Market • Indie bookstores, cafes & dining' },
+  MANDI_HOUSE: { vibes: ['cafes', 'heritage'], note: 'Cultural Hub • Theatres, Triveni & Bengali Market' },
+  DILLI_HAAT_INA: { vibes: ['budget', 'shopping', 'heritage'], note: 'Dilli Haat • Regional food stalls, crafts & open-air market' },
+  CHANDNI_CHOWK: { vibes: ['heritage', 'budget'], note: 'Old Delhi • Paranthe Wali Gali, Jama Masjid & Red Fort' },
+  LAJPAT_NAGAR: { vibes: ['shopping', 'budget'], note: 'Central Market • Street shopping, momos & cafes' },
+  NOIDA_SEC_18: { vibes: ['shopping', 'cafes'], note: 'Noida Sector 18 • DLF Mall of India, GIP & Atta Market' },
+  CYBER_CITY: { vibes: ['cafes', 'shopping'], note: 'CyberHub • Dining, breweries & live entertainment' },
+  VISHWAVIDYALAYA: { vibes: ['budget', 'cafes'], note: 'North Campus • Hudson Lane cafes, Kamla Nagar & MKT' },
+  RAJOURI_GARDEN: { vibes: ['shopping', 'cafes'], note: 'West Delhi Hub • Pacific Mall, City Square & BK Market' },
+  KAROL_BAGH: { vibes: ['shopping', 'budget'], note: 'Karol Bagh • Gaffar Market, Ajmal Khan Road & street food' },
+  SAKET: { vibes: ['shopping', 'cafes'], note: 'Saket Malls • Select Citywalk, DLF Avenue & cafes' },
+  MALVIYA_NAGAR: { vibes: ['shopping', 'cafes'], note: 'Select Citywalk Link • Malls, Shivalik & Khirki cafes' },
+  SAROJINI_NAGAR: { vibes: ['shopping', 'budget'], note: 'Sarojini Market • Budget fashion & Dilli street bites' },
+  NEHRU_PLACE: { vibes: ['budget', 'cafes'], note: 'Nehru Place • Tech hub, Epicuria dining & Kalkaji trail' },
+  JOR_BAGH: { vibes: ['nature', 'heritage'], note: 'Lodhi Colony • Lodhi Garden, street art & Safdarjung Tomb' },
+  SUPREME_COURT: { vibes: ['nature', 'heritage'], note: 'Pragati Maidan • Sunder Nursery, Purana Qila & National Crafts' },
+  AKSHARDHAM: { vibes: ['heritage', 'nature'], note: 'Akshardham • Monument campus & riverside promenade' },
+  PATEL_CHOWK: { vibes: ['heritage', 'nature'], note: 'Central Vista • Jantar Mantar, India Gate lawn & museums' },
+  JANPATH: { vibes: ['shopping', 'budget', 'cafes'], note: 'Janpath Market • Boho crafts, Connaught Place & Agrasen Ki Baoli' },
+  BOTANICAL_GARDEN: { vibes: ['nature', 'shopping'], note: 'Noida Gateway • Okhla Bird Sanctuary & easy Blue-Magenta hub' },
+  KASHMERE_GATE: { vibes: ['heritage', 'budget'], note: "Major Triad Hub • St. James' Church, Old Delhi & ISBT link" },
+  NETAJI_SUBHASH_PLACE: { vibes: ['shopping', 'cafes'], note: 'NSP North Hub • D-Mall dining, multiplexes & Pitampura' },
+  MILLENNIUM_CITY_CENTRE: { vibes: ['cafes', 'shopping'], note: 'Gurugram Hub • Leisure Valley & Galleria Market link' },
+  ANAND_VIHAR_ISBT: { vibes: ['shopping'], note: 'East NCR Hub • EDM Mall, rail terminal & Namo Bharat link' },
+  DWARKA_SEC_21: { vibes: ['shopping'], note: 'West NCR Gateway • Pacific D21 Mall & Airport Express link' },
+  PARI_CHOWK: { vibes: ['nature', 'shopping'], note: 'Greater Noida • Grand Venice Mall & green sector plaza' },
+};
+
+export function suggestDestinationsLocal(req: SuggestDestinationsRequest): SuggestedDestinationOption[] {
+  const stationsMap = getStationsMap();
+  if (!req.friends || req.friends.length < 2) {
+    throw new Error('At least 2 members are required to suggest destinations.');
+  }
+  for (const f of req.friends) {
+    if (!stationsMap.has(f.origin_station_id)) {
+      throw new Error(`Origin station '${f.origin_station_id}' not found.`);
+    }
+  }
+
+  const anyUc = req.friends.some((f) => Boolean(stationsMap.get(f.origin_station_id)?.is_under_construction));
+  const useUc = anyUc ? true : Boolean(req.include_under_construction);
+  const adj = buildAdjGraph(useUc);
+
+  const originIds = new Set(req.friends.map((f) => f.origin_station_id));
+  const friendCosts = req.friends.map((f) => dijkstraAllCosts(f.origin_station_id, adj));
+  const normVibe = (req.vibe || '').trim().toLowerCase();
+  const useVibeFilter = Boolean(normVibe && normVibe !== 'all');
+  const maxResults = req.max_results ?? 8;
+
+  const candidateIds: string[] = [];
+  for (const stId of Object.keys(SUGGESTED_HUB_CATALOG)) {
+    const st = stationsMap.get(stId);
+    if (!st || originIds.has(stId)) continue;
+    if (st.is_under_construction && !useUc) continue;
+    const { vibes } = SUGGESTED_HUB_CATALOG[stId];
+    if (useVibeFilter && !vibes.includes(normVibe)) continue;
+    candidateIds.push(stId);
+  }
+
+  if (!useVibeFilter || candidateIds.length < maxResults) {
+    for (const [stId, st] of stationsMap.entries()) {
+      if (originIds.has(stId) || SUGGESTED_HUB_CATALOG[stId]) continue;
+      if (!st.is_interchange) continue;
+      if (st.is_under_construction && !useUc) continue;
+      candidateIds.push(stId);
+    }
+  }
+
+  const scored: SuggestedDestinationOption[] = [];
+  for (const stId of candidateIds) {
+    const st = stationsMap.get(stId)!;
+    const perFriend: number[] = [];
+    let reachable = true;
+    for (let i = 0; i < req.friends.length; i++) {
+      const c = friendCosts[i].get(stId);
+      if (c === undefined) {
+        reachable = false;
+        break;
+      }
+      const buf = Math.max(0, Number(req.friends[i].reach_buffer_min || 0));
+      perFriend.push(round1(c + buf));
+    }
+    if (!reachable || perFriend.length === 0) continue;
+
+    const totalT = round1(perFriend.reduce((a, b) => a + b, 0));
+    const maxT = round1(Math.max(...perFriend));
+    const minT = round1(Math.min(...perFriend));
+    const spread = round1(maxT - minT);
+
+    const cat = SUGGESTED_HUB_CATALOG[stId];
+    const isCurated = Boolean(cat);
+    const vibes = cat ? cat.vibes : st.is_interchange ? ['hub'] : [];
+    const note = cat
+      ? cat.note
+      : `Major Interchange (${getStationLines(st, adj).join(', ')})`;
+
+    const score = round1(
+      totalT + 1.8 * spread + 0.4 * maxT - (isCurated ? 6.0 : 0.0) - (st.is_interchange ? 2.0 : 0.0)
+    );
+
+    scored.push({
+      station_id: stId,
+      station_name: st.name,
+      line: st.line,
+      line_code: st.line_code,
+      is_interchange: st.is_interchange,
+      vibes,
+      hangout_note: note,
+      max_travel_time_min: maxT,
+      min_travel_time_min: minT,
+      total_group_travel_time_min: totalT,
+      wait_time_spread_min: spread,
+      per_friend_minutes: perFriend,
+      score,
+    });
+  }
+
+  scored.sort((a, b) => a.score - b.score);
+  return scored.slice(0, maxResults);
 }

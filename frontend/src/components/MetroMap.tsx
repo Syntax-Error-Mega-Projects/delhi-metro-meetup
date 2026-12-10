@@ -8,6 +8,7 @@ import {
 } from '../types';
 import { getFriendColor, getLineMetaByCodeOrName, LINE_CONFIG } from '../constants/lines';
 import { LineBadge } from './LineBadge';
+import { matchLandmarkForStation } from '../data/landmarks';
 import {
   Compass,
   Flag,
@@ -791,14 +792,19 @@ export const MetroMap: React.FC<MetroMapProps> = ({
   const searchResults = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return [];
-    return stations
-      .filter(
-        (s) =>
-          s.name.toLowerCase().includes(q) ||
-          s.line.toLowerCase().includes(q) ||
-          s.id.toLowerCase().includes(q)
-      )
-      .slice(0, 12);
+    const matched: Array<{ st: Station; landmark: string | null }> = [];
+    for (const s of stations) {
+      const textMatch =
+        s.name.toLowerCase().includes(q) ||
+        s.line.toLowerCase().includes(q) ||
+        s.id.toLowerCase().includes(q);
+      const landmark = matchLandmarkForStation(s.id, q);
+      if (textMatch || landmark) {
+        matched.push({ st: s, landmark });
+        if (matched.length >= 12) break;
+      }
+    }
+    return matched;
   }, [stations, searchTerm]);
 
   const fontSize = Math.max(7.0, Math.min(10.5, 11.4 / Math.pow(zoomScale, 0.25)));
@@ -825,7 +831,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                 setSearchTerm(e.target.value);
                 setSearchOpen(true);
               }}
-              placeholder="Search metro station..."
+              placeholder="Search metro station or landmark (e.g. CyberHub, North Campus)..."
               className="w-full pl-9 pr-8 py-1.5 text-xs sm:text-sm bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-indigo-500 text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
             />
             {searchTerm && (
@@ -844,7 +850,7 @@ export const MetroMap: React.FC<MetroMapProps> = ({
 
           {searchOpen && searchResults.length > 0 && (
             <div className="fixed sm:absolute right-3 left-3 sm:left-0 mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl max-h-60 overflow-y-auto z-50 divide-y divide-slate-100 dark:divide-slate-800">
-              {searchResults.map((st) => {
+              {searchResults.map(({ st, landmark }) => {
                 const m = getLineMetaByCodeOrName(st.line_code);
                 return (
                   <button
@@ -865,7 +871,14 @@ export const MetroMap: React.FC<MetroMapProps> = ({
                         style={{ backgroundColor: m.colorHex }}
                       />
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-800 dark:text-slate-100 leading-snug">{st.name}</div>
+                        <div className="font-semibold text-slate-800 dark:text-slate-100 leading-snug flex items-center gap-1.5 flex-wrap">
+                          <span>{st.name}</span>
+                          {landmark && (
+                            <span className="text-[10px] font-semibold bg-violet-50 dark:bg-violet-950/70 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 px-1.5 py-0.5 rounded">
+                              Near: {landmark}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">{st.line}</div>
                       </div>
                     </div>

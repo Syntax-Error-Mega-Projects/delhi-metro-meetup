@@ -1,9 +1,24 @@
 import React, { useMemo, useState } from 'react';
-import { ProgressivePlan, Station, TrackSegment } from '../types';
+import { FriendInput, ProgressivePlan, Station, TrackSegment } from '../types';
 import { LineBadge } from './LineBadge';
 import { getFriendColor } from '../constants/lines';
 import { buildShareablePlanText, formatClockOffset } from '../utils/time';
 import {
+  estimateItineraryFare,
+  getCoachMeetingTip,
+  getFirstLastMetroWarnings,
+  getInterchangeWalkInfo,
+} from '../utils/metroInsights';
+import {
+  buildPlanShareUrl,
+  buildWhatsAppShareUrl,
+  downloadPlanIcsFile,
+  scheduleDepartureReminder,
+} from '../utils/sharePlan';
+import {
+  AlertTriangle,
+  Bell,
+  CalendarPlus,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -12,11 +27,16 @@ import {
   Clock,
   Copy,
   Eye,
+  Footprints,
   GitCommit,
+  IndianRupee,
   Map as MapIcon,
   MapPin,
+  MessageCircle,
+  Radio,
   Route,
   Sparkles,
+  TrainFront,
 } from 'lucide-react';
 
 interface ProgressivePlanPanelProps {
@@ -28,6 +48,10 @@ interface ProgressivePlanPanelProps {
   onFocusStation: (stationId: string) => void;
   onViewMap?: () => void;
   edges?: TrackSegment[];
+  friends?: FriendInput[];
+  includeUnderConstruction?: boolean;
+  activeRoomCode?: string | null;
+  onOpenLiveRoom?: () => void;
   startTime: string;
   isLoading?: boolean;
 }
@@ -180,15 +204,44 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
   onFocusStation,
   onViewMap,
   edges = [],
+  friends = [],
+  includeUnderConstruction = false,
+  activeRoomCode = null,
+  onOpenLiveRoom,
   startTime,
   isLoading,
 }) => {
   const [expandedFriend, setExpandedFriend] = useState<number | null>(null);
   const [expandedSegments, setExpandedSegments] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState(false);
+  const [reminderNotice, setReminderNotice] = useState<string | null>(null);
 
   const activePlan =
     plans.length > 0 ? plans[Math.min(selectedPlanIndex, plans.length - 1)] : null;
+
+  const timingWarnings = useMemo(
+    () => (activePlan ? getFirstLastMetroWarnings(startTime, activePlan) : []),
+    [startTime, activePlan]
+  );
+
+  const shareUrl = useMemo(() => {
+    if (!activePlan || typeof window === 'undefined') return undefined;
+    const shareFriends =
+      friends.length >= 2
+        ? friends
+        : activePlan.person_itineraries.map((it) => ({
+            name: it.friend_name,
+            origin_station_id: it.origin_station_id,
+            reach_buffer_min: it.reach_buffer_min || 0,
+          }));
+    return buildPlanShareUrl(
+      shareFriends,
+      activePlan.destination_station.id,
+      startTime,
+      includeUnderConstruction,
+      activeRoomCode
+    );
+  }, [activePlan, friends, startTime, includeUnderConstruction, activeRoomCode]);
 
   const mergeStationsByMember = useMemo(() => {
     const map = new Map<number, Set<string>>();
@@ -222,7 +275,7 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
 
   const handleCopyShare = async () => {
     try {
-      await navigator.clipboard.writeText(buildShareablePlanText(activePlan, startTime));
+      await navigator.clipboard.writeText(buildShareablePlanText(activePlan, startTime, shareUrl));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -230,8 +283,42 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
     }
   };
 
+  const handleWhatsAppShare = () => {
+    const waUrl = buildWhatsAppShareUrl(activePlan, startTime, shareUrl);
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleEnableReminder = async () => {
+    const res = await scheduleDepartureReminder(activePlan, startTime);
+    setReminderNotice(res.message);
+    window.setTimeout(() => setReminderNotice(null), 5000);
+  };
+
   return (
     <div className="space-y-3">
+      {/* First/Last Metro Advisories */}
+      {timingWarnings.map((w, idx) => (
+        <div
+          key={idx}
+          className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 ${
+            w.severity === 'red'
+              ? 'bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-800 text-red-900 dark:text-red-200'
+              : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+          }`}
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+          <div>
+            <div className="font-extrabold leading-tight">{w.title}</div>
+            <div className="text-[11px] opacity-90 mt-0.5 leading-snug">{w.detail}</div>
+          </div>
+        </div>
+      ))}
+
+      {reminderNotice && (
+        <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200 text-[11px] font-semibold">
+          {reminderNotice}
+        </div>
+      )}
       {/* Compact Horizontal Scrollable Plan Pills */}
       {plans.length > 1 && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
@@ -301,17 +388,59 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
               type="button"
               onClick={handleCopyShare}
               className="px-2.5 py-1.5 bg-slate-800 dark:bg-slate-700 hover:bg-slate-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-colors"
-              title="Copy plan to share with friends"
+              title="Copy plan + shareable link"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied ? 'Copied' : 'Share'}</span>
+              <span>{copied ? 'Copied' : 'Copy Link'}</span>
             </button>
           </div>
         </div>
 
+        {/* Quick Coordination Bar: WhatsApp, Calendar .ics, Reminder, Live Room */}
+        <div className="px-2.5 py-2 bg-slate-100/80 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={handleWhatsAppShare}
+            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+          >
+            <MessageCircle className="w-3 h-3" />
+            <span>WhatsApp</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadPlanIcsFile(activePlan, startTime)}
+            className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-indigo-300 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+            title="Download .ics calendar invite with leave reminder"
+          >
+            <CalendarPlus className="w-3 h-3 text-indigo-500" />
+            <span>Calendar .ics</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleEnableReminder}
+            className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-amber-300 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+            title="Send leave notification reminder"
+          >
+            <Bell className="w-3 h-3 text-amber-500" />
+            <span>Remind</span>
+          </button>
+          {onOpenLiveRoom && (
+            <button
+              type="button"
+              onClick={onOpenLiveRoom}
+              className="px-2.5 py-1 rounded-lg bg-violet-100 dark:bg-violet-950/70 border border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300 text-[11px] font-bold inline-flex items-center gap-1 shrink-0 ml-auto"
+            >
+              <Radio className="w-3 h-3" />
+              <span>{activeRoomCode ? `Room ${activeRoomCode}` : 'Live Room'}</span>
+            </button>
+          )}
+        </div>
+
         {/* Step-by-Step Timeline */}
         <div className="p-2.5 space-y-1.5 bg-slate-50/50 dark:bg-slate-950/60">
-          {activePlan.merge_events.map((ev) => (
+          {activePlan.merge_events.map((ev) => {
+            const coachTip = getCoachMeetingTip(ev.event_type, ev.combined_members.length);
+            return (
             <div
               key={ev.step_number}
               onClick={() => onFocusStation(ev.station.id)}
@@ -340,13 +469,20 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
                     </span>
                   )}
                 </div>
+                {coachTip && (
+                  <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-violet-700 dark:text-violet-300 bg-violet-50 dark:bg-violet-950/60 border border-violet-200/80 dark:border-violet-800 px-1.5 py-0.5 rounded-md">
+                    <TrainFront className="w-2.5 h-2.5 shrink-0" />
+                    <span>{coachTip}</span>
+                  </div>
+                )}
               </div>
               <span className="text-[10.5px] sm:text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/80 px-1.5 sm:px-2 py-0.5 rounded-lg shrink-0 inline-flex items-center gap-1 whitespace-nowrap">
                 <Clock className="w-3 h-3" />
                 {formatClockOffset(startTime, ev.at_clock_min)}
               </span>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -371,6 +507,8 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
           const color = getFriendColor(it.friend_index);
           const isFocused = focusedFriendIndex === it.friend_index;
           const isExpanded = expandedFriend === it.friend_index;
+          const fare = estimateItineraryFare(it, edges);
+          const bufMin = it.reach_buffer_min || 0;
 
           return (
             <div
@@ -417,10 +555,18 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
                 <div className="flex items-center gap-1.5 shrink-0">
                   <div className="text-right">
                     <div className="text-xs font-extrabold text-indigo-700 dark:text-indigo-400">
-                      Leave {formatClockOffset(startTime, it.recommended_leave_at_min)}
+                      {bufMin > 0 ? 'Leave home ' : 'Leave '}
+                      {formatClockOffset(startTime, it.recommended_leave_at_min)}
                     </div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                      {Math.round(it.total_ride_time_min)}m ride
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-end gap-1">
+                      {bufMin > 0 && (
+                        <span>Board {formatClockOffset(startTime, it.recommended_leave_at_min + bufMin)} •</span>
+                      )}
+                      <span>{Math.round(it.total_ride_time_min)}m</span>
+                      <span>•</span>
+                      <span className="font-bold text-slate-700 dark:text-slate-200">
+                        ₹{fare.standardFareInr}
+                      </span>
                     </div>
                   </div>
 
@@ -448,6 +594,25 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
 
               {isExpanded && (
                 <div className="px-3 py-2.5 bg-slate-50/70 dark:bg-slate-950/60 space-y-2.5 border-t border-slate-100 dark:border-slate-800">
+                  {/* Fare & Smart Card Estimate + Buffer Details */}
+                  <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                      <IndianRupee className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>
+                        Fare <strong>₹{fare.standardFareInr}</strong>
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {' '}
+                          (₹{fare.smartCardFareInr} Smart Card • {fare.distanceKm} km)
+                        </span>
+                      </span>
+                    </div>
+                    {bufMin > 0 && (
+                      <span className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 font-semibold text-[10px]">
+                        +{bufMin}m station reach included
+                      </span>
+                    )}
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-1">
                     {it.lines_used.map((ln, lIdx) => (
                       <LineBadge key={lIdx} line={ln} size="sm" />
@@ -508,6 +673,24 @@ export const ProgressivePlanPanel: React.FC<ProgressivePlanPanelProps> = ({
                                   <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
                                     {seg.fromRole}
                                   </span>
+                                  {sIdx > 0 && seg.fromStation.is_interchange && (
+                                    (() => {
+                                      const walk = getInterchangeWalkInfo(seg.fromStation.id, seg.isWalkway);
+                                      return (
+                                        <span
+                                          title={walk.note}
+                                          className={`text-[9.5px] font-semibold px-1.5 py-0.5 rounded inline-flex items-center gap-0.5 ${
+                                            walk.isLongWalk
+                                              ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                          }`}
+                                        >
+                                          <Footprints className="w-2.5 h-2.5" />
+                                          {walk.minutesLabel}
+                                        </span>
+                                      );
+                                    })()
+                                  )}
                                 </div>
 
                                 {hasBetween && (

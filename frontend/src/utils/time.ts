@@ -26,7 +26,11 @@ export function getDefaultStartTime(): string {
   return `${hh}:${mm}`;
 }
 
-export function buildShareablePlanText(plan: ProgressivePlan, startTimeStr: string): string {
+export function buildShareablePlanText(
+  plan: ProgressivePlan,
+  startTimeStr: string,
+  shareUrl?: string
+): string {
   const lines: string[] = [
     `🚇 Delhi Metro Meetup → ${plan.destination_station.name}`,
     `Plan: ${plan.plan_title}`,
@@ -37,10 +41,17 @@ export function buildShareablePlanText(plan: ProgressivePlan, startTimeStr: stri
     ),
     '',
     '👤 Member Timings:',
-    ...plan.person_itineraries.map(
-      (it) =>
-        `  • ${it.friend_name}: Leave ${formatClockOffset(startTimeStr, it.recommended_leave_at_min)} from ${it.origin_station_name} → joins at ${it.join_station_name} (${Math.round(it.total_ride_time_min)}m ride${it.detour_min === 0 ? ', no U-turn' : ''})`
-    ),
+    ...plan.person_itineraries.map((it) => {
+      const buf = it.reach_buffer_min || 0;
+      const leaveStr = formatClockOffset(startTimeStr, it.recommended_leave_at_min);
+      const boardStr = buf > 0
+        ? ` (Board ${formatClockOffset(startTimeStr, it.recommended_leave_at_min + buf)})`
+        : '';
+      return `  • ${it.friend_name}: Leave ${leaveStr}${boardStr} from ${it.origin_station_name} → joins at ${it.join_station_name} (${Math.round(it.total_ride_time_min)}m ride${it.detour_min === 0 ? ', no U-turn' : ''})`;
+    }),
   ];
+  if (shareUrl) {
+    lines.push('', `🔗 Open live plan: ${shareUrl}`);
+  }
   return lines.join('\n');
 }

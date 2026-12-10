@@ -7,10 +7,12 @@ from models import (
     AnalyzeRequest,
     AuthResponse,
     BreakdownRequest,
+    CreateRoomRequest,
     HealthResponse,
     LoginRequest,
     MeetupBreakdownResponse,
     MeetupOption,
+    MeetupRoomState,
     Preset,
     ProgressivePlan,
     ProgressivePlanRequest,
@@ -22,8 +24,12 @@ from models import (
     SearchHistoryFriend,
     SearchHistoryItem,
     Station,
+    SuggestDestinationsRequest,
+    SuggestedDestinationOption,
     TrackSegment,
     UpdateProfileRequest,
+    UpdateRoomSettingsRequest,
+    UpsertRoomMemberRequest,
     UserProfile,
 )
 import auth
@@ -33,6 +39,7 @@ from graph import (
     compute_meetup_breakdown,
     find_meetup_options,
     find_progressive_plans,
+    suggest_destinations,
 )
 
 
@@ -490,3 +497,100 @@ def delete_user_member(member_id: int, user_id: int = Depends(auth.get_current_u
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Saved member not found.")
     return {"deleted": True}
+
+
+@app.post("/api/meetup/suggest-destinations", response_model=List[SuggestedDestinationOption])
+def suggest_best_destinations(req: SuggestDestinationsRequest):
+    """Suggests fair central hangout & transit hubs when destination is not yet fixed."""
+    if not req.friends or len(req.friends) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least 2 friends are required to suggest fair destinations.",
+        )
+    stations_map = database.get_stations_map()
+    for f in req.friends:
+        if f.origin_station_id not in stations_map:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Origin station ID '{f.origin_station_id}' for friend '{f.name}' not found.",
+            )
+    any_uc = any(stations_map[f.origin_station_id].is_under_construction for f in req.friends)
+    use_uc = True if any_uc else bool(req.include_under_construction)
+    adj = build_adj_graph(database.get_all_edges(), include_under_construction=use_uc)
+    options = suggest_destinations(
+        friends=req.friends,
+        stations_map=stations_map,
+        adj=adj,
+        vibe=req.vibe,
+        max_results=req.max_results,
+        include_under_construction=use_uc,
+    )
+    if not options:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No matching destination hub found for these starting stations.",
+        )
+    return options
+
+
+@app.post("/api/rooms", response_model=MeetupRoomState, status_code=status.HTTP_201_CREATED)
+def create_live_room(req: CreateRoomRequest):
+    """Creates a live collaborative meetup room with a shareable 6-character code."""
+    return database.create_meetup_room(
+        host_name=req.host_name,
+        client_id=req.client_id,
+        origin_station_id=req.origin_station_id,
+        reach_buffer_min=req.reach_buffer_min,
+        destination_station_id=req.destination_station_id,
+        start_time=req.start_time,
+        include_under_construction=req.include_under_construction,
+        initial_friends=req.initial_friends or None,
+    )
+
+
+@app.get("/api/rooms/{room_code}", response_model=MeetupRoomState)
+def get_live_room(room_code: str):
+    """Retrieves current live meetup room settings and member statuses."""
+    room = database.get_meetup_room(room_code)
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Live room not found.")
+    return room
+
+
+@app.patch("/api/rooms/{room_code}", response_model=MeetupRoomState)
+def patch_live_room(room_code: str, req: UpdateRoomSettingsRequest):
+    """Updates shared room destination, start time, or Ph-IV/V toggle."""
+    room = database.update_meetup_room_settings(
+        room_code=room_code,
+        destination_station_id=req.destination_station_id,
+        start_time=req.start_time,
+        include_under_construction=req.include_under_construction,
+    )
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Live room not found.")
+    return room
+
+
+@app.post("/api/rooms/{room_code}/member", response_model=MeetupRoomState)
+def upsert_live_room_member(room_code: str, req: UpsertRoomMemberRequest):
+    """Joins or updates a member's starting station, reach buffer, and status in a live room."""
+    room = database.upsert_meetup_room_member(
+        room_code=room_code,
+        client_id=req.client_id,
+        member_name=req.member_name,
+        origin_station_id=req.origin_station_id,
+        reach_buffer_min=req.reach_buffer_min,
+        status_val=req.status,
+    )
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Live room not found.")
+    return room
+
+
+@app.delete("/api/rooms/{room_code}/member/{client_id}", response_model=MeetupRoomState)
+def delete_live_room_member(room_code: str, client_id: str):
+    """Removes a member from a live meetup room."""
+    room = database.remove_meetup_room_member(room_code=room_code, client_id=client_id)
+    if not room:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Live room not found.")
+    return room

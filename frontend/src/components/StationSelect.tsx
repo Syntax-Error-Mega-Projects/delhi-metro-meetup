@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Station } from '../types';
 import { getLineMetaByCodeOrName } from '../constants/lines';
+import { matchLandmarkForStation } from '../data/landmarks';
 import { Search, ChevronDown, Check, X, GitCommit } from 'lucide-react';
 
 interface StationSelectProps {
@@ -51,13 +52,19 @@ export const StationSelect: React.FC<StationSelectProps> = ({
 
   const filteredStations = useMemo(() => {
     const term = searchTerm.toLowerCase().trim();
-    if (!term) return stations;
-    return stations.filter(
-      (station) =>
+    if (!term) return stations.map((station) => ({ station, landmark: null as string | null }));
+    const results: Array<{ station: Station; landmark: string | null }> = [];
+    for (const station of stations) {
+      const nameMatch =
         station.name.toLowerCase().includes(term) ||
         station.line.toLowerCase().includes(term) ||
-        station.id.toLowerCase().includes(term)
-    );
+        station.id.toLowerCase().includes(term);
+      const landmark = matchLandmarkForStation(station.id, term);
+      if (nameMatch || landmark) {
+        results.push({ station, landmark });
+      }
+    }
+    return results;
   }, [stations, searchTerm]);
 
   const visibleStations = filteredStations.slice(0, 60);
@@ -118,7 +125,7 @@ export const StationSelect: React.FC<StationSelectProps> = ({
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder={placeholder || `Search ${stations.length} stations...`}
+                placeholder={placeholder || `Search ${stations.length} stations or landmarks...`}
                 autoFocus={autoFocusSearch}
                 className="w-full pl-8 pr-8 py-1.5 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
               />
@@ -140,7 +147,7 @@ export const StationSelect: React.FC<StationSelectProps> = ({
                 No stations match "{searchTerm}"
               </div>
             ) : (
-              visibleStations.map((station) => {
+              visibleStations.map(({ station, landmark }) => {
                 const isSelected = station.id === value;
                 const meta = getLineMetaByCodeOrName(station.line_code || station.line);
                 return (
@@ -161,6 +168,11 @@ export const StationSelect: React.FC<StationSelectProps> = ({
                       <span className="text-[10px] font-medium text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded shrink-0">
                         {shortLineLabel(station.line_code || station.line)}
                       </span>
+                      {landmark && (
+                        <span className="text-[10px] font-semibold bg-violet-50 dark:bg-violet-950/70 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 px-1.5 py-0.5 rounded shrink-0">
+                          Near: {landmark}
+                        </span>
+                      )}
                       {station.is_under_construction && (
                         <span className="text-[10px] bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 px-1 rounded shrink-0">
                           Ph-IV/V
@@ -250,7 +262,7 @@ export const StationSelect: React.FC<StationSelectProps> = ({
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder={`Search ${stations.length} stations...`}
+                placeholder={`Search ${stations.length} stations or landmarks...`}
                 autoFocus
                 className="w-full pl-8 pr-3 py-1.5 text-xs sm:text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:border-indigo-500 text-slate-800 dark:text-slate-100"
               />
@@ -262,7 +274,7 @@ export const StationSelect: React.FC<StationSelectProps> = ({
               <div className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">No stations match "{searchTerm}"</div>
             ) : (
               <>
-                {visibleStations.map((station) => {
+                {visibleStations.map(({ station, landmark }) => {
                   const isSelected = station.id === value;
                   const meta = getLineMetaByCodeOrName(station.line_code || station.line);
                   return (
@@ -283,6 +295,11 @@ export const StationSelect: React.FC<StationSelectProps> = ({
                         <span className="text-[10px] font-medium text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded shrink-0">
                           {shortLineLabel(station.line_code || station.line)}
                         </span>
+                        {landmark && (
+                          <span className="text-[10px] font-semibold bg-violet-50 dark:bg-violet-950/70 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 px-1.5 py-0.5 rounded shrink-0">
+                            Near: {landmark}
+                          </span>
+                        )}
                         {station.is_under_construction && (
                           <span className="text-[10px] bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 px-1 rounded shrink-0">
                             Ph-IV/V

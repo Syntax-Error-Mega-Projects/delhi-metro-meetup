@@ -12,6 +12,7 @@ from models import (
     ProgressivePlan,
     RouteEdgeLeg,
     Station,
+    SuggestedDestinationOption,
 )
 
 TRANSFER_PENALTY_MIN = 5.0
@@ -688,7 +689,8 @@ def _materialize_progressive_plan(
 
         if node.get("leaf_idx") is not None:
             idx = int(node["leaf_idx"])
-            return 0.0, [idx], {idx: None}
+            buf = float(max(0, getattr(friends[idx], "reach_buffer_min", 0) or 0))
+            return buf, [idx], {idx: None}
 
         children = node["children"]
         # Case 1: Single child advancing from prev_station -> st_id (e.g. final run to Destination)
@@ -953,7 +955,8 @@ def _materialize_progressive_plan(
         else:
             first_leg_time = 0.0
             transfer_at_join = 0.0
-        rec_leave = round(max(0.0, first_ev_clock - first_leg_time - transfer_at_join), 1)
+        buf_min = int(max(0, getattr(f, "reach_buffer_min", 0) or 0))
+        rec_leave = round(max(0.0, first_ev_clock - first_leg_time - transfer_at_join - buf_min), 1)
 
         person_itineraries.append(
             PersonProgressiveItinerary(
@@ -970,6 +973,7 @@ def _materialize_progressive_plan(
                 full_path_stations=full_stations,
                 lines_used=lines_used,
                 interchanges=interchanges,
+                reach_buffer_min=buf_min,
             )
         )
 
@@ -1095,3 +1099,130 @@ def find_progressive_plans(
     for idx, p in enumerate(plans, start=1):
         p.plan_rank = idx
     return plans[:max_plans]
+
+
+# Curated Delhi-NCR hangout/hub stations with vibe tags for "Suggest Best Destination"
+SUGGESTED_HUB_CATALOG: Dict[str, Tuple[List[str], str]] = {
+    "RAJIV_CHOWK": (["cafes", "shopping", "budget"], "Connaught Place • Cafes, shopping circles & central hub"),
+    "HAUZ_KHAS": (["cafes", "nature"], "Hauz Khas Village • Cafes, Deer Park & lakeside galleries"),
+    "KHAN_MARKET": (["cafes", "shopping"], "Khan Market • Indie bookstores, cafes & dining"),
+    "MANDI_HOUSE": (["cafes", "heritage"], "Cultural Hub • Theatres, Triveni & Bengali Market"),
+    "DILLI_HAAT_INA": (["budget", "shopping", "heritage"], "Dilli Haat • Regional food stalls, crafts & open-air market"),
+    "CHANDNI_CHOWK": (["heritage", "budget"], "Old Delhi • Paranthe Wali Gali, Jama Masjid & Red Fort"),
+    "LAJPAT_NAGAR": (["shopping", "budget"], "Central Market • Street shopping, momos & cafes"),
+    "NOIDA_SEC_18": (["shopping", "cafes"], "Noida Sector 18 • DLF Mall of India, GIP & Atta Market"),
+    "CYBER_CITY": (["cafes", "shopping"], "CyberHub • Dining, breweries & live entertainment"),
+    "VISHWAVIDYALAYA": (["budget", "cafes"], "North Campus • Hudson Lane cafes, Kamla Nagar & MKT"),
+    "RAJOURI_GARDEN": (["shopping", "cafes"], "West Delhi Hub • Pacific Mall, City Square & BK Market"),
+    "KAROL_BAGH": (["shopping", "budget"], "Karol Bagh • Gaffar Market, Ajmal Khan Road & street food"),
+    "SAKET": (["shopping", "cafes"], "Saket Malls • Select Citywalk, DLF Avenue & cafes"),
+    "MALVIYA_NAGAR": (["shopping", "cafes"], "Select Citywalk Link • Malls, Shivalik & Khirki cafes"),
+    "SAROJINI_NAGAR": (["shopping", "budget"], "Sarojini Market • Budget fashion & Dilli street bites"),
+    "NEHRU_PLACE": (["budget", "cafes"], "Nehru Place • Tech hub, Epicuria dining & Kalkaji trail"),
+    "JOR_BAGH": (["nature", "heritage"], "Lodhi Colony • Lodhi Garden, street art & Safdarjung Tomb"),
+    "SUPREME_COURT": (["nature", "heritage"], "Pragati Maidan • Sunder Nursery, Purana Qila & National Crafts"),
+    "AKSHARDHAM": (["heritage", "nature"], "Akshardham • Monument campus & riverside promenade"),
+    "PATEL_CHOWK": (["heritage", "nature"], "Central Vista • Jantar Mantar, India Gate lawn & museums"),
+    "JANPATH": (["shopping", "budget", "cafes"], "Janpath Market • Boho crafts, Connaught Place & Agrasen Ki Baoli"),
+    "BOTANICAL_GARDEN": (["nature", "shopping"], "Noida Gateway • Okhla Bird Sanctuary & easy Blue-Magenta hub"),
+    "KASHMERE_GATE": (["heritage", "budget"], "Major Triad Hub • St. James' Church, Old Delhi & ISBT link"),
+    "NETAJI_SUBHASH_PLACE": (["shopping", "cafes"], "NSP North Hub • D-Mall dining, multiplexes & Pitampura"),
+    "MILLENNIUM_CITY_CENTRE": (["cafes", "shopping"], "Gurugram Hub • Leisure Valley & Galleria Market link"),
+    "ANAND_VIHAR_ISBT": (["shopping"], "East NCR Hub • EDM Mall, rail terminal & Namo Bharat link"),
+    "DWARKA_SEC_21": (["shopping"], "West NCR Gateway • Pacific D21 Mall & Airport Express link"),
+    "PARI_CHOWK": (["nature", "shopping"], "Greater Noida • Grand Venice Mall & green sector plaza"),
+}
+
+
+def suggest_destinations(
+    friends: List[FriendInput],
+    stations_map: Dict[str, Station],
+    adj: Dict[str, List[Tuple[str, str, float]]],
+    vibe: Optional[str] = None,
+    max_results: int = 8,
+    include_under_construction: bool = False,
+) -> List[SuggestedDestinationOption]:
+    """
+    Ranks fair meetup destinations (hangout hubs + major interchanges) when the group
+    has not fixed a destination yet, factoring in metro travel time + arrival reach buffers.
+    """
+    origin_ids = {f.origin_station_id for f in friends}
+    friend_costs = [dijkstra_all_costs(f.origin_station_id, adj) for f in friends]
+    norm_vibe = (vibe or "").strip().lower()
+    use_vibe_filter = bool(norm_vibe and norm_vibe != "all")
+
+    candidate_ids: List[str] = []
+    for st_id in SUGGESTED_HUB_CATALOG:
+        st = stations_map.get(st_id)
+        if not st or st_id in origin_ids:
+            continue
+        if st.is_under_construction and not include_under_construction:
+            continue
+        vibes, _ = SUGGESTED_HUB_CATALOG[st_id]
+        if use_vibe_filter and norm_vibe not in vibes:
+            continue
+        candidate_ids.append(st_id)
+
+    # Also include central interchanges if no vibe filter or few candidates
+    if not use_vibe_filter or len(candidate_ids) < max_results:
+        for st_id, st in stations_map.items():
+            if st_id in origin_ids or st_id in SUGGESTED_HUB_CATALOG:
+                continue
+            if not st.is_interchange:
+                continue
+            if st.is_under_construction and not include_under_construction:
+                continue
+            candidate_ids.append(st_id)
+
+    scored: List[SuggestedDestinationOption] = []
+    for st_id in candidate_ids:
+        st = stations_map[st_id]
+        per_friend: List[float] = []
+        reachable = True
+        for i, f in enumerate(friends):
+            cost = friend_costs[i].get(st_id)
+            if cost is None:
+                reachable = False
+                break
+            buf = float(max(0, getattr(f, "reach_buffer_min", 0) or 0))
+            per_friend.append(round(cost + buf, 1))
+        if not reachable or not per_friend:
+            continue
+
+        total_t = round(sum(per_friend), 1)
+        max_t = round(max(per_friend), 1)
+        min_t = round(min(per_friend), 1)
+        spread = round(max_t - min_t, 1)
+
+        catalog_entry = SUGGESTED_HUB_CATALOG.get(st_id)
+        is_curated = catalog_entry is not None
+        vibes = catalog_entry[0] if catalog_entry else (["hub"] if st.is_interchange else [])
+        note = catalog_entry[1] if catalog_entry else (
+            f"Major Interchange ({', '.join(get_station_lines(st, adj))})"
+        )
+
+        # Fairness + low group ride score (lower = better)
+        score = round(
+            total_t + 1.8 * spread + 0.4 * max_t - (6.0 if is_curated else 0.0) - (2.0 if st.is_interchange else 0.0),
+            1,
+        )
+        scored.append(
+            SuggestedDestinationOption(
+                station_id=st_id,
+                station_name=st.name,
+                line=st.line,
+                line_code=st.line_code,
+                is_interchange=st.is_interchange,
+                vibes=vibes,
+                hangout_note=note,
+                max_travel_time_min=max_t,
+                min_travel_time_min=min_t,
+                total_group_travel_time_min=total_t,
+                wait_time_spread_min=spread,
+                per_friend_minutes=per_friend,
+                score=score,
+            )
+        )
+
+    scored.sort(key=lambda o: o.score)
+    return scored[:max_results]
